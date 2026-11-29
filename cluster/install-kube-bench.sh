@@ -4,13 +4,6 @@
 #   from the Mac: limactl shell --workdir / cks-cp sudo bash -s < cluster/install-kube-bench.sh
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1
-
-if ! command -v dpkg >/dev/null || (( EUID != 0 )); then
-  echo "Run as root on a lab node, e.g. from the Mac:" >&2
-  echo "  limactl shell --workdir / cks-cp sudo bash -s < cluster/install-kube-bench.sh" >&2
-  exit 1
-fi
-
 VERSION="${1:-}"
 ARCH=$(dpkg --print-architecture)
 CFG=/etc/kube-bench/cfg

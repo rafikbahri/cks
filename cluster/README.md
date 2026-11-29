@@ -10,6 +10,8 @@ EXTRA_CA=/path/corp-ca.pem cluster/up.sh        # behind a TLS-inspecting proxy
 
 export KUBECONFIG=~/.kube/cks                   # from the Mac (API via localhost:6443)
 limactl shell cks-cp                            # or work on the nodes, like in the exam
+
+limactl shell --workdir / cks-cp sudo bash -s < cluster/install-kube-bench.sh   # kube-bench (any node)
 ```
 
 | Action | Command |

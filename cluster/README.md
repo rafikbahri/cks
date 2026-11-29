@@ -17,6 +17,7 @@ limactl shell --workdir / cks-cp sudo bash -s < cluster/install-kube-bench.sh   
 
 | Action | Command |
 |---|---|
+| Install crictl | `limactl shell --workdir / cks-cp sudo bash -s < cluster/install-crictl.sh` (any node) |
 | Stop | `limactl stop cks-worker cks-cp` |
 | Start | `limactl start cks-cp cks-worker` (node IPs are stable across restarts) |
 | Destroy | `cluster/down.sh` (VMs + `~/.kube/cks`; safe to re-run) |

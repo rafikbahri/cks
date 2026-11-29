@@ -2,6 +2,10 @@
 
 Docs, manifests and scripts for the [Certified Kubernetes Security Specialist (CKS)](https://training.linuxfoundation.org/certification/certified-kubernetes-security-specialist/) exam.
 
+## Cheatsheets
+
+- [kubeadm](cheatsheets/kubeadm.md)
+
 ## Official references
 
 - [Kubernetes docs](https://kubernetes.io/docs/)

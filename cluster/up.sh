@@ -3,6 +3,7 @@
 # Usage: cluster/up.sh
 #   EXTRA_CA=/path/ca.pem  trust an extra root CA in the VMs (TLS-inspecting corporate proxy)
 #   K8S_VERSION=1.37       Kubernetes minor (default: the one the CKS exam runs)
+#   VMS_ONLY=1             stop after creating the VMs, to practise the kubeadm setup by hand
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -36,6 +37,23 @@ if [[ -n "${EXTRA_CA:-}" ]]; then
     limactl copy "$EXTRA_CA" "$node:/tmp/corp-root-ca.crt"
     vm "$node" sudo bash -c 'install -m 644 /tmp/corp-root-ca.crt /usr/local/share/ca-certificates/corp-root-ca.crt && update-ca-certificates >/dev/null'
   done
+fi
+
+if [[ -n "${VMS_ONLY:-}" ]]; then
+  echo "==> VMs only: no Kubernetes installed"
+  for node in "$CP" "$WORKER"; do
+    if vm "$node" sudo test -f /etc/kubernetes/kubelet.conf; then
+      echo "  warn  $node already has kubeadm state: run cluster/down.sh first for fresh VMs" >&2
+    fi
+    echo "  $node  $(vm "$node" ip -4 -o addr show eth0 | awk '{print $4}' | cut -d/ -f1)"
+  done
+  cat <<EOF
+Next: limactl shell $CP (and $WORKER), then follow
+  https://kubernetes.io/docs/setup/production-environment/tools/kubeadm/install-kubeadm/
+  node-prereqs.sh and cp-init.sh next to this script are a worked solution.
+  kubeadm init --apiserver-cert-extra-sans=127.0.0.1 lets kubectl on the Mac use localhost:6443.
+EOF
+  exit 0
 fi
 
 echo "==> Node prerequisites (Kubernetes v$K8S_VERSION)"

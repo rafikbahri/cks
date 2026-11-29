@@ -37,6 +37,8 @@ if [[ -n "${EXTRA_CA:-}" ]]; then
     vm "$node" sudo bash -c 'install -m 644 /tmp/corp-root-ca.crt /usr/local/share/ca-certificates/corp-root-ca.crt && update-ca-certificates >/dev/null'
   done
 fi
+echo "==> kubectl alias k + completion"
+for node in "$CP" "$WORKER"; do as_root "$node" kubectl-alias.sh; done
 
 echo "==> Node prerequisites (Kubernetes v$K8S_VERSION)"
 for node in "$CP" "$WORKER"; do as_root "$node" node-prereqs.sh "$K8S_VERSION"; done

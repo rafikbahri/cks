@@ -1,6 +1,6 @@
 # CKS lab cluster
 
-2-node kubeadm cluster (`cks-cp` + `cks-worker`) on [Lima](https://lima-vm.io/) VMs: Ubuntu 24.04, containerd 2.x, Kubernetes v1.37 (exam version), Cilium CNI, AppArmor enabled.
+2-node kubeadm cluster (`cks-cp` + `cks-worker`) on [Lima](https://lima-vm.io/) VMs: Ubuntu 24.04, containerd 2.x, Kubernetes v1.37 (exam version), Cilium CNI, AppArmor enabled, `k` alias for kubectl with completion (as in the exam).
 
 ```sh
 brew bundle --file .Brewfile                    # lima + kubectl

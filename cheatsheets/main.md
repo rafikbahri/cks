@@ -19,10 +19,36 @@ Search with grep:
 kubectl -n kube-system exec kube-apiserver-cks-cp -- kube-apiserver --help | grep -A2 -- --kubelet-certificate-authority
 ```
 
-API server down? On the node, for a running container:
+API server down? `kubectl exec` goes through it, so use the node (root). For a component still running:
 
 ```sh
 crictl exec $(crictl ps --name kube-scheduler -q) kube-scheduler --help
 ```
 
+For the API server itself (its container keeps exiting), run its image in a throwaway container:
+
+```sh
+crictl images | grep apiserver                  # exact image, also the image: line in the manifest
+ctr -n k8s.io run --rm registry.k8s.io/kube-apiserver:v1.37.3 tmp kube-apiserver --help
+```
+
 Same flags in the docs: `https://kubernetes.io/docs/reference/command-line-tools-reference/<component>/`
+
+## Taints and tolerations
+
+```sh
+k taint nodes cks-worker key=value:NoSchedule   # add (effects: NoSchedule, PreferNoSchedule, NoExecute)
+k taint nodes cks-worker key=value:NoSchedule-  # remove: same taint + trailing -
+k get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints
+k describe node cks-worker | grep -A1 -i taints
+```
+
+The control plane is tainted `node-role.kubernetes.io/control-plane:NoSchedule`. No generator for tolerations: `k run ... --dry-run=client -o yaml`, then add under `spec` (`k explain pod.spec.tolerations`):
+
+```yaml
+  tolerations:
+  - key: key
+    operator: Equal                             # or Exists (no value)
+    value: value
+    effect: NoSchedule
+```

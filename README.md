@@ -6,6 +6,7 @@ Docs, manifests and scripts for the [Certified Kubernetes Security Specialist (C
 
 - [Useful tips](cheatsheets/main.md)
 - [kubeadm](cheatsheets/kubeadm.md)
+- [Use the Kubernetes docs](cheatsheets/use-k8s-docs.md)
 
 ## Official references
 

@@ -52,3 +52,22 @@ The control plane is tainted `node-role.kubernetes.io/control-plane:NoSchedule`.
     value: value
     effect: NoSchedule
 ```
+
+## Find files by name
+
+```sh
+# everything with "kube" in its name, case-insensitive, root filesystem only, no permission errors
+find / -xdev -iname '*kube*' 2>/dev/null
+# directories only
+find / -xdev -iname '*kube*' -type d 2>/dev/null
+# files only
+find / -xdev -iname '*kube*' -type f 2>/dev/null
+# config directories only (/etc/kubernetes, /var/lib/kubelet, ...)
+find /etc /var/lib -iname '*kube*' -type d 2>/dev/null
+# config files only
+find /etc -iname '*kube*' -type f 2>/dev/null
+# name contains "audit" and ends in .yaml
+find / -xdev -iname '*audit*' -name '*.yaml' 2>/dev/null
+# YAML files changed in the last 30 minutes (what did I just edit?)
+find /etc /tmp -name '*.yaml' -mmin -30 2>/dev/null
+```

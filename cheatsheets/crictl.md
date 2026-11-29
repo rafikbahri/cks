@@ -64,6 +64,16 @@ journalctl -u kubelet --since "5 min ago" --no-pager | tail -20   # no container
 tail -n 20 /var/log/pods/kube-system_kube-apiserver-*/kube-apiserver/*.log
 ```
 
+## Restart a static pod to reload its files
+
+After editing a file the component reads at startup (token CSV, audit policy, admission config, certificates). The kubelet restarts the container from the same manifest. `kubectl delete pod` only deletes the mirror pod and restarts nothing; manifest edits are picked up on save.
+
+```sh
+crictl stop $(crictl ps --name kube-apiserver -q)
+crictl ps --name kube-apiserver                 # new container ID, ATTEMPT +1
+kubectl get --raw /readyz                       # "ok" after a few seconds
+```
+
 ## Security checks (CKS)
 
 ```sh

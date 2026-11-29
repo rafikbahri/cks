@@ -55,19 +55,25 @@ The control plane is tainted `node-role.kubernetes.io/control-plane:NoSchedule`.
 
 ## Find files by name
 
+`-iname` ignores case, `-type d` directories, `-type f` files.
+
+For Kubernetes config (manifests, certs, kubeconfigs), use
 ```sh
-# everything with "kube" in its name, case-insensitive, root filesystem only, no permission errors
-find / -xdev -iname '*kube*' 2>/dev/null
-# directories only
-find / -xdev -iname '*kube*' -type d 2>/dev/null
-# files only
-find / -xdev -iname '*kube*' -type f 2>/dev/null
-# config directories only (/etc/kubernetes, /var/lib/kubelet, ...)
-find /etc /var/lib -iname '*kube*' -type d 2>/dev/null
-# config files only
-find /etc -iname '*kube*' -type f 2>/dev/null
-# name contains "audit" and ends in .yaml
-find / -xdev -iname '*audit*' -name '*.yaml' 2>/dev/null
-# YAML files changed in the last 30 minutes (what did I just edit?)
-find /etc /tmp -name '*.yaml' -mmin -30 2>/dev/null
+find /etc -iname "*kube*" -type d
+```
+
+For kubelet related files, use
+```sh
+find /var -iname "*kubelet*" -type d
+```
+
+For an audit policy or encryption config, use
+```sh
+find / -iname "*audit*.yaml"
+find / -iname "*encryption*"
+```
+
+For files changed in the last 30 minutes, use
+```sh
+find /etc -mmin -30
 ```

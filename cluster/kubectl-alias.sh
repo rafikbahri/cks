@@ -19,5 +19,8 @@ complete -o default -F __start_kubectl k'
 
 for home in /root "$(getent passwd "$VM_USER" | cut -d: -f6)"; do
   grep -qx 'alias k=kubectl' "$home/.bashrc" 2>/dev/null || printf '\n%s\n' "$BLOCK" >> "$home/.bashrc"
+  # https://kubernetes.io/docs/tasks/tools/install-kubectl-linux/#enable-shell-autocompletion
+  grep -qE '^\s*(\.|source) .*bash_completion' "$home/.bashrc" \
+    || echo 'source /usr/share/bash-completion/bash_completion' >> "$home/.bashrc"
 done
 echo "[$(hostname)] k alias + kubectl completion for root and $VM_USER"

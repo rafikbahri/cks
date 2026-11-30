@@ -206,6 +206,24 @@ openssl s_client -connect $W:30443 -servername api.cks.local </dev/null 2>/dev/n
 ```
 </details>
 
+## Gotchas
+
+### A made-up or wrong-controller annotation is silently ignored
+
+`ingressclass.kubernetes.io/force-ssl-redirect: "true"` on the Ingress does nothing for task 5: plain HTTP still returns 200, with no error and no event.
+
+- `ingressclass.kubernetes.io/` has one annotation only, `is-default-class`, and it goes on an **IngressClass**, not an Ingress.
+- `force-ssl-redirect` is ingress-nginx's (`nginx.ingress.kubernetes.io/force-ssl-redirect`), a retired controller.
+- Controllers ignore annotations they don't know.
+
+Redirect and TLS annotations belong to the controller. Check which one runs, then look its annotations up in its docs:
+
+```sh
+k get ingressclass                              # CONTROLLER column
+```
+
+Kubernetes' own annotations: [Well-Known Labels, Annotations and Taints](https://kubernetes.io/docs/reference/labels-annotations-taints/).
+
 ## Cleanup
 
 ```sh

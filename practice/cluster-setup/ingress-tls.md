@@ -10,22 +10,35 @@ Verified on this lab on 2026-11-30: Kubernetes v1.37.3, Cilium 1.20.3 with kube-
 - Cilium's own Ingress needs `kubeProxyReplacement=true`; this cluster runs kube-proxy.
 - Traefik is maintained, runs as is on this cluster, and reads standard `Ingress` objects. In the exam a controller is usually preinstalled: the `Ingress` and `Secret` parts are the same whatever the controller.
 
-No LoadBalancer in the lab, so Traefik listens on NodePorts **30080** (HTTP) and **30443** (HTTPS) on every node. The node IPs are only reachable from inside the VMs: run the tasks on `cks-cp`.
+No LoadBalancer in the lab, so Traefik listens on NodePorts **30080** (HTTP) and **30443** (HTTPS) on every node.
 
-## Setup (from the Mac)
+**Everything runs on the control plane**, as the `lima` user: `limactl shell cks-cp`. The node IPs are not reachable from the Mac.
+
+## Setup
+
+Helm, checksum-verified (once per node):
 
 ```sh
-export KUBECONFIG=~/.kube/cks
+VER=v4.3.2 ARCH=$(dpkg --print-architecture)
+curl -fsSL --remote-name-all "https://get.helm.sh/helm-${VER}-linux-${ARCH}.tar.gz"{,.sha256sum}
+sha256sum --check "helm-${VER}-linux-${ARCH}.tar.gz.sha256sum"
+sudo tar -xzf "helm-${VER}-linux-${ARCH}.tar.gz" -C /usr/local/bin --strip-components=1 --no-same-owner "linux-${ARCH}/helm"
+helm version
+```
+
+Traefik:
+
+```sh
 helm install traefik traefik --repo https://traefik.github.io/charts --version 43.0.0 \
   -n traefik --create-namespace \
   --set service.spec.type=NodePort --set ports.web.nodePort=30080 --set ports.websecure.nodePort=30443 \
   --set ingressClass.isDefaultClass=false --wait
-kubectl get ingressclass                        # traefik
+k get ingressclass                              # traefik
 ```
 
 `isDefaultClass=false`: every Ingress must name its class, like in the exam.
 
-Then work on the node: `limactl shell cks-cp`, and set the worker IP used in the checks:
+The worker IP used in the checks:
 
 ```sh
 W=$(k get node cks-worker -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}')
@@ -103,6 +116,8 @@ k -n secure-app create secret tls app-tls --cert tls.crt --key tls.key
 k -n secure-app create ingress web --class traefik --rule "app.cks.local/*=web:80,tls=app-tls"
 ```
 
+`/*` gives `pathType: Prefix`. Without the `*` (`app.cks.local/=web:80`) the path is `Exact`: `/` works, `/index.html` is a 404. Quote the rule so the shell leaves `*` alone.
+
 Same as:
 
 ```yaml
@@ -135,7 +150,7 @@ a. Bind the Ingress to the HTTPS entrypoint only:
 k -n secure-app annotate ingress web traefik.ingress.kubernetes.io/router.entrypoints=websecure
 ```
 
-b. Remove it (`... router.entrypoints-`), then redirect the whole HTTP entrypoint (from the Mac):
+b. Remove it (`... router.entrypoints-`), then redirect the whole HTTP entrypoint:
 
 ```sh
 helm upgrade traefik traefik --repo https://traefik.github.io/charts --version 43.0.0 -n traefik --reuse-values \
@@ -191,12 +206,11 @@ openssl s_client -connect $W:30443 -servername api.cks.local </dev/null 2>/dev/n
 ```
 </details>
 
-## Cleanup (from the Mac)
+## Cleanup
 
 ```sh
-export KUBECONFIG=~/.kube/cks
-kubectl delete ns secure-app
-helm uninstall traefik -n traefik && kubectl delete ns traefik
+k delete ns secure-app
+helm uninstall traefik -n traefik && k delete ns traefik
 ```
 
 Helm keeps Traefik's CRDs (`*.traefik.io`); they are harmless without the controller.

@@ -43,7 +43,12 @@ k get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints
 k describe node cks-worker | grep -A1 -i taints
 ```
 
-The control plane is tainted `node-role.kubernetes.io/control-plane:NoSchedule`. No generator for tolerations: `k run ... --dry-run=client -o yaml`, then add under `spec` (`k explain pod.spec.tolerations`):
+The control plane is tainted `node-role.kubernetes.io/control-plane:NoSchedule`. No generator for tolerations: generate the Pod, then add them under `spec`:
+
+```sh
+k run web --image nginx --dry-run=client -o yaml > pod.yaml
+k explain pod.spec.tolerations
+```
 
 ```yaml
   tolerations:

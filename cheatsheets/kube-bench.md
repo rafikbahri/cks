@@ -40,4 +40,8 @@ ls /etc/kube-bench/cfg                                                          
 sed -n '/^version_mapping:/,/^target_mapping:/p' /etc/kube-bench/cfg/config.yaml   # Kubernetes version -> benchmark
 ```
 
-`export KUBECONFIG=/etc/kubernetes/admin.conf` silences the "Kubernetes version was not auto-detected" warning.
+This silences the "Kubernetes version was not auto-detected" warning:
+
+```sh
+export KUBECONFIG=/etc/kubernetes/admin.conf
+```

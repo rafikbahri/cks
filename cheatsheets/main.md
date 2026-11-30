@@ -85,23 +85,23 @@ find /etc -mmin -30
 
 ## Annotations
 
-Add:
 ```sh
+# add an annotation
 k -n secure-app annotate ingress web traefik.ingress.kubernetes.io/router.entrypoints=websecure
 ```
 
-Change an existing one (fails without `--overwrite`):
 ```sh
+# change an existing one (fails without --overwrite)
 k -n secure-app annotate ingress web traefik.ingress.kubernetes.io/router.entrypoints=web,websecure --overwrite
 ```
 
-Remove: key + trailing `-`
 ```sh
+# remove one: key + trailing -
 k -n secure-app annotate ingress web traefik.ingress.kubernetes.io/router.entrypoints-
 ```
 
-List:
 ```sh
+# list the annotations
 k -n secure-app get ingress web -o jsonpath='{.metadata.annotations}'
 ```
 
@@ -109,9 +109,9 @@ An unknown or misspelled annotation is accepted and silently ignored: check the 
 
 ## Traefik Ingress annotations
 
-Find the controller first:
 ```sh
-k get ingressclass                              # CONTROLLER column: traefik.io/ingress-controller
+# which controller runs (CONTROLLER column: traefik.io/ingress-controller)
+k get ingressclass
 ```
 
 On the Ingress:

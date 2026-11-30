@@ -12,7 +12,11 @@ Verified on this lab on 2026-11-30: Kubernetes v1.37.3, Cilium 1.20.3 with kube-
 
 No LoadBalancer in the lab, so Traefik listens on NodePorts **30080** (HTTP) and **30443** (HTTPS) on every node.
 
-**Everything runs on the control plane**, as the `lima` user: `limactl shell cks-cp`. The node IPs are not reachable from the Mac.
+**Everything runs on the control plane**, as the `lima` user. The node IPs are not reachable from the Mac.
+
+```sh
+limactl shell cks-cp
+```
 
 ## Setup
 
@@ -51,10 +55,16 @@ Do them in order; each has a check. Solutions are at the end.
 1. **App.** In a new namespace `secure-app`, run a Deployment `web` (image `nginx:1.29`, port 80) and a ClusterIP Service `web` on port 80.
 
 2. **Certificate.** Create a self-signed certificate and key (`tls.crt`, `tls.key`) for the host `app.cks.local`, valid 365 days, with the host in the **Subject Alternative Name**.
-   Check: `openssl x509 -in tls.crt -noout -ext subjectAltName` shows `DNS:app.cks.local`.
+   Check: shows `DNS:app.cks.local`.
+   ```sh
+   openssl x509 -in tls.crt -noout -ext subjectAltName
+   ```
 
 3. **Secret.** Store them in a TLS Secret `app-tls` in `secure-app`.
-   Check: `k -n secure-app get secret app-tls` has type `kubernetes.io/tls`.
+   Check: type is `kubernetes.io/tls`.
+   ```sh
+   k -n secure-app get secret app-tls
+   ```
 
 4. **Ingress.** Create an Ingress `web` in `secure-app`: class `traefik`, host `app.cks.local`, path `/` (Prefix) to Service `web:80`, TLS with Secret `app-tls`.
    Check: HTTPS returns 200 **with certificate verification** and the served certificate is yours:
@@ -63,15 +73,26 @@ Do them in order; each has a check. Solutions are at the end.
    openssl s_client -connect $W:30443 -servername app.cks.local </dev/null 2>/dev/null | openssl x509 -noout -subject
    ```
 
-5. **No plain HTTP.** Run `curl -s --resolve app.cks.local:30080:$W -o /dev/null -w "%{http_code}\n" http://app.cks.local:30080/`. It returns **200**: TLS on the Ingress does not stop the app being served unencrypted. Fix it twice:
+5. **No plain HTTP.** This returns **200**: TLS on the Ingress does not stop the app being served unencrypted.
+   ```sh
+   curl -s --resolve app.cks.local:30080:$W -o /dev/null -w "%{http_code}\n" http://app.cks.local:30080/
+   ```
+   Fix it twice:
    - a. Only for this Ingress: HTTP must return **404**, HTTPS still 200.
    - b. Undo a., then for the whole controller: HTTP must return **301** with `Location: https://app.cks.local/`.
 
 6. **Modern TLS only.** Refuse TLS 1.2 for this Ingress, accept TLS 1.3.
-   Check: `openssl s_client -connect $W:30443 -servername app.cks.local -tls1_2 </dev/null` fails with `alert protocol version`; `-tls1_3` connects.
+   Check: TLS 1.2 fails with `alert protocol version`, TLS 1.3 connects.
+   ```sh
+   openssl s_client -connect $W:30443 -servername app.cks.local -tls1_2 </dev/null
+   openssl s_client -connect $W:30443 -servername app.cks.local -tls1_3 </dev/null
+   ```
 
 7. **Diagnose.** Explain each result, then fix the second:
-   - a. `openssl s_client -connect $W:30443 -servername other.cks.local </dev/null 2>/dev/null | openssl x509 -noout -subject` shows `CN = TRAEFIK DEFAULT CERT`.
+   - a. This shows `CN = TRAEFIK DEFAULT CERT`:
+     ```sh
+     openssl s_client -connect $W:30443 -servername other.cks.local </dev/null 2>/dev/null | openssl x509 -noout -subject
+     ```
    - b. Create an Ingress `web2` for host `app2.cks.local` with TLS Secret `app2-tls`, where `app2-tls` exists only in namespace `default`. Which certificate does `app2.cks.local` get, and where is the error reported?
 
 **Bonus.** Serve a second host `api.cks.local` from the same Ingress with its own certificate, and show with `-servername` that each host gets its own certificate (SNI).
@@ -150,7 +171,13 @@ a. Bind the Ingress to the HTTPS entrypoint only:
 k -n secure-app annotate ingress web traefik.ingress.kubernetes.io/router.entrypoints=websecure
 ```
 
-b. Remove it (`... router.entrypoints-`), then redirect the whole HTTP entrypoint:
+b. Remove it:
+
+```sh
+k -n secure-app annotate ingress web traefik.ingress.kubernetes.io/router.entrypoints-
+```
+
+Then redirect the whole HTTP entrypoint:
 
 ```sh
 helm upgrade traefik traefik --repo https://traefik.github.io/charts --version 43.0.0 -n traefik --reuse-values \
@@ -191,7 +218,13 @@ k -n secure-app annotate ingress web traefik.ingress.kubernetes.io/router.tls.op
 
 a. No Ingress matches the SNI `other.cks.local`, so Traefik answers with its built-in self-signed default certificate. Seeing `TRAEFIK DEFAULT CERT` means *your* Secret is not being used for that request; with `curl` and no `--cacert`/`-k`, it shows as a certificate error.
 
-b. `app2.cks.local` also gets `TRAEFIK DEFAULT CERT`. An Ingress can only use a Secret **in its own namespace**. Nothing on the Ingress says so: `k describe ingress web2` shows no event. Only the served certificate (or the controller's logs) tells. Fix: create the Secret in `secure-app`.
+b. `app2.cks.local` also gets `TRAEFIK DEFAULT CERT`. An Ingress can only use a Secret **in its own namespace**. Nothing on the Ingress says so, this shows no event:
+
+```sh
+k -n secure-app describe ingress web2
+```
+
+Only the served certificate (or the controller's logs) tells. Fix: create the Secret in `secure-app`.
 </details>
 
 <details>

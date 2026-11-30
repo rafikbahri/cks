@@ -58,4 +58,8 @@ kubectl -n kube-system logs kube-apiserver-cks-cp --tail 3        # logs go thro
 kube-bench run --targets master --benchmark cis-1.12 --check 1.2.5
 ```
 
-`x509: certificate signed by unknown authority` on `kubectl logs` means a kubelet still serves its self-signed certificate: check `kubectl get csr` for a pending request and approve it.
+`x509: certificate signed by unknown authority` on `kubectl logs` means a kubelet still serves its self-signed certificate: look for a pending request and approve it.
+
+```sh
+kubectl get csr
+```

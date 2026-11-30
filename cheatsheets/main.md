@@ -82,3 +82,51 @@ For files changed in the last 30 minutes, use
 ```sh
 find /etc -mmin -30
 ```
+
+## Annotations
+
+```sh
+# add an annotation
+k -n secure-app annotate ingress web traefik.ingress.kubernetes.io/router.entrypoints=websecure
+```
+
+```sh
+# change an existing one (fails without --overwrite)
+k -n secure-app annotate ingress web traefik.ingress.kubernetes.io/router.entrypoints=web,websecure --overwrite
+```
+
+```sh
+# remove one: key + trailing -
+k -n secure-app annotate ingress web traefik.ingress.kubernetes.io/router.entrypoints-
+```
+
+```sh
+# list the annotations
+k -n secure-app get ingress web -o jsonpath='{.metadata.annotations}'
+```
+
+An unknown or misspelled annotation is accepted and silently ignored: check the controller's docs.
+
+## Traefik Ingress annotations
+
+```sh
+# which controller runs (CONTROLLER column: traefik.io/ingress-controller)
+k get ingressclass
+```
+
+On the Ingress:
+
+| Annotation | Value | Effect |
+|---|---|---|
+| `traefik.ingress.kubernetes.io/router.entrypoints` | `websecure` | serve on HTTPS only (HTTP gets a 404) |
+| `traefik.ingress.kubernetes.io/router.tls` | `"true"` | TLS on the router without a `tls:` block |
+| `traefik.ingress.kubernetes.io/router.tls.options` | `<ns>-<name>@kubernetescrd` | apply a `TLSOption`, e.g. TLS 1.3 only |
+| `traefik.ingress.kubernetes.io/router.middlewares` | `<ns>-<name>@kubernetescrd` | apply `Middleware`s (comma-separated), e.g. a redirect |
+
+On the backend **Service** (not the Ingress):
+
+| Annotation | Value | Effect |
+|---|---|---|
+| `traefik.ingress.kubernetes.io/service.serversscheme` | `https` | talk HTTPS to the backend Pods |
+
+All of them: [Traefik: Kubernetes Ingress annotations](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/)

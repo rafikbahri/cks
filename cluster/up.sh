@@ -40,6 +40,8 @@ if [[ -n "${EXTRA_CA:-}" ]]; then
 fi
 echo "==> kubectl alias k + completion"
 for node in "$CP" "$WORKER"; do as_root "$node" kubectl-alias.sh; done
+echo "==> Helm on $CP"
+as_root "$CP" install-helm.sh
 
 if [[ -n "${VMS_ONLY:-}" ]]; then
   echo "==> VMs only: no Kubernetes installed"

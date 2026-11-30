@@ -56,7 +56,7 @@ Do them in order; each has a check. Solutions are at the end.
 3. **Secret.** Store them in a TLS Secret `app-tls` in `secure-app`.
    Check: `k -n secure-app get secret app-tls` has type `kubernetes.io/tls`.
 
-4. **Ingress.** Create an Ingress `web` in `secure-app`: class `traefik`, host `app.cks.local`, path `/` to Service `web:80`, TLS with Secret `app-tls`.
+4. **Ingress.** Create an Ingress `web` in `secure-app`: class `traefik`, host `app.cks.local`, path `/` (Prefix) to Service `web:80`, TLS with Secret `app-tls`.
    Check: HTTPS returns 200 **with certificate verification** and the served certificate is yours:
    ```sh
    curl -s --resolve app.cks.local:30443:$W --cacert tls.crt -o /dev/null -w "%{http_code}\n" https://app.cks.local:30443/

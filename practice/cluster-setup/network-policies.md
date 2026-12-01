@@ -55,13 +55,13 @@ The check used in every task: can this Pod reach `api` (2 s timeout)?
 
 ```sh
 # one client
-k -n shop exec frontend -- wget -q -O /dev/null -T 2 http://api.shop && echo allowed || echo blocked
+k -n shop exec frontend -- wget -q -O /dev/null -T 2 http://api.shop.svc.cluster.local && echo allowed || echo blocked
 ```
 
 ```sh
 # all five clients
 for p in shop/frontend shop/client monitoring/prometheus monitoring/grafana other/prometheus; do
-  printf '%-22s ' $p; k -n ${p%/*} exec ${p#*/} -- wget -q -O /dev/null -T 2 http://api.shop 2>/dev/null && echo allowed || echo blocked
+  printf '%-22s ' $p; k -n ${p%/*} exec ${p#*/} -- wget -q -O /dev/null -T 2 http://api.shop.svc.cluster.local 2>/dev/null && echo allowed || echo blocked
 done
 ```
 
@@ -80,7 +80,7 @@ Do them in order; each has a check. Solutions are at the end.
 3. **Monitoring.** Policy `api-allow-prometheus`: Pods labelled `app=prometheus` **in namespace `monitoring` only** may reach `api` on the same port.
    Check: `monitoring/prometheus` allowed, `monitoring/grafana` and `other/prometheus` blocked.
 
-4. **Default deny egress.** In `shop`, block all outgoing traffic. Then allow just enough for `frontend` to call `http://api` by name.
+4. **Default deny egress.** In `shop`, block all outgoing traffic. Then allow just enough for `frontend` to call `http://api.shop.svc.cluster.local` by name.
    Check, after the deny: the name lookup fails.
    ```sh
    # DNS from frontend
@@ -89,7 +89,7 @@ Do them in order; each has a check. Solutions are at the end.
    Check, after the fix: `frontend` to `api` allowed, the outside world still blocked.
    ```sh
    # frontend to api, by name
-   k -n shop exec frontend -- wget -q -O /dev/null -T 2 http://api && echo allowed || echo blocked
+   k -n shop exec frontend -- wget -q -O /dev/null -T 2 http://api.shop.svc.cluster.local && echo allowed || echo blocked
    ```
    ```sh
    # frontend to the internet

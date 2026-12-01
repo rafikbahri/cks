@@ -38,6 +38,21 @@ if [[ -n "${EXTRA_CA:-}" ]]; then
     vm "$node" sudo bash -c 'install -m 644 /tmp/corp-root-ca.crt /usr/local/share/ca-certificates/corp-root-ca.crt && update-ca-certificates >/dev/null'
   done
 fi
+
+# Fail fast with a clear message instead of a curl/apt error mid-install. The Mac can't tell
+# (macOS trusts a corporate proxy CA via the keychain), so the check runs in the VMs.
+# No -f: an HTTP error page still proves TLS works; only TLS/network errors fail.
+echo "==> HTTPS from the VMs"
+HTTPS_HOSTS=(pkgs.k8s.io registry.k8s.io quay.io get.helm.sh github.com) # apt, images, Helm, releases
+for node in "$CP" "$WORKER"; do
+  # shellcheck disable=SC2016  # $h/$e expand in the VM, not here
+  if ! err=$(vm "$node" bash -c 'for h in "$@"; do e=$(curl -sS -o /dev/null --connect-timeout 5 --max-time 15 "https://$h/" 2>&1) || { echo "https://$h: $e"; exit 1; }; done' _ "${HTTPS_HOSTS[@]}"); then
+    echo "  FAIL  $node: $err" >&2
+    echo "  TLS-inspecting proxy? Re-run with EXTRA_CA=/path/root-ca.pem (the proxy's root CA, PEM)" >&2
+    exit 1
+  fi
+done
+
 echo "==> kubectl alias k + completion"
 for node in "$CP" "$WORKER"; do as_root "$node" kubectl-alias.sh; done
 echo "==> Helm on $CP"

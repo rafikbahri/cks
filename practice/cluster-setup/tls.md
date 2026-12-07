@@ -3,7 +3,7 @@
 Fixes kube-bench `1.2.5`: *Ensure that the --kubelet-certificate-authority argument is set as appropriate*.
 
 ```sh
-kube-bench run --targets master --benchmark cis-1.12 --check 1.2.5
+kube-bench run --targets master --benchmark cis-2.0 --check 1.2.5
 ```
 
 Don't add the flag alone. kubeadm kubelets serve a **self-signed** certificate, so once the API server checks it against the cluster CA, `kubectl logs`, `exec` and `port-forward` fail with x509 errors. Give each kubelet a CA-signed serving certificate first, then set the flag.
@@ -55,7 +55,7 @@ vi /etc/kubernetes/manifests/kube-apiserver.yaml
 
 ```sh
 kubectl -n kube-system logs kube-apiserver-cks-cp --tail 3        # logs go through the kubelet
-kube-bench run --targets master --benchmark cis-1.12 --check 1.2.5
+kube-bench run --targets master --benchmark cis-2.0 --check 1.2.5
 ```
 
 `x509: certificate signed by unknown authority` on `kubectl logs` means a kubelet still serves its self-signed certificate: look for a pending request and approve it.

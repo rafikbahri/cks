@@ -80,7 +80,11 @@ Do them in order; each has a check. Solutions are at the end.
 3. **Monitoring.** Policy `api-allow-prometheus`: Pods labelled `app=prometheus` **in namespace `monitoring` only** may reach `api` on the same port.
    Check: `monitoring/prometheus` allowed, `monitoring/grafana` and `other/prometheus` blocked.
 
-4. **Default deny egress.** In `shop`, block all outgoing traffic. Then allow just enough for `frontend` to call `http://api.shop.svc.cluster.local` by name.
+4. **Named port.** Make `api-allow-frontend` use the port name `http` instead of the number. In this order:
+   - Change the policy only. Check: `kubectl` reports no error, yet `shop/frontend` is blocked. Why?
+   - Then name the `api` container port `http`. Check: `shop/frontend` allowed again, `shop/client` still blocked.
+
+5. **Default deny egress.** In `shop`, block all outgoing traffic. Then allow just enough for `frontend` to call `http://api.shop.svc.cluster.local` by name.
    Check, after the deny: the name lookup fails.
    ```sh
    # DNS from frontend
@@ -96,7 +100,7 @@ Do them in order; each has a check. Solutions are at the end.
    k -n shop exec frontend -- nc -z -w 2 1.0.0.1 80 && echo allowed || echo blocked
    ```
 
-5. **Internet, minus one address.** Policy `client-egress-internet`: `client` may reach anything outside the cluster except `1.1.1.1`. It stands in for a cloud metadata endpoint (`169.254.169.254`), which the lab doesn't have.
+6. **Internet, minus one address.** Policy `client-egress-internet`: `client` may reach anything outside the cluster except `1.1.1.1`. It stands in for a cloud metadata endpoint (`169.254.169.254`), which the lab doesn't have.
    Check: `1.0.0.1` allowed, `1.1.1.1` blocked.
    ```sh
    # allowed address
@@ -107,7 +111,7 @@ Do them in order; each has a check. Solutions are at the end.
    k -n shop exec client -- nc -z -w 2 1.1.1.1 80 && echo allowed || echo blocked
    ```
 
-6. **Diagnose.** Explain each result:
+7. **Diagnose.** Explain each result:
    - a. Task 3 written like this also lets `monitoring/grafana` in:
      ```yaml
        ingress:
@@ -131,8 +135,6 @@ Do them in order; each has a check. Solutions are at the end.
      limactl shell cks-cp curl -s -o /dev/null -m 2 -w '%{http_code}\n' http://<api-pod-ip>:8080/
      ```
    - d. `k -n shop get netpol` shows `POD-SELECTOR <none>` for `default-deny-ingress`. Does it select no Pods?
-
-**Bonus.** Name the `api` container port `http`, and make `api-allow-frontend` use the name instead of the number.
 
 ## Solutions
 
@@ -231,7 +233,40 @@ k get ns monitoring --show-labels
 </details>
 
 <details>
-<summary>4. Default deny egress</summary>
+<summary>4. Named port</summary>
+
+Replace the number with the name in `api-allow-frontend`:
+
+```sh
+# edit the policy: port: http
+k -n shop edit netpol api-allow-frontend
+```
+
+```yaml
+    ports:
+    - protocol: TCP
+      port: http
+```
+
+The API server accepts any name. For an ingress rule, the name is looked up in the container ports of the Pods the policy selects, here `api`, and its port has no name yet: the rule matches nothing, so `frontend` is blocked.
+
+```sh
+# api's container ports: no name
+k -n shop get pod -l app=api -o jsonpath='{.items[0].spec.containers[0].ports}{"\n"}'
+```
+
+Name the port in the Deployment, with `k -n shop edit deploy api` or:
+
+```sh
+# name the container port http (rolls out a new api Pod)
+k -n shop patch deployment api --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/ports/0/name","value":"http"}]'
+```
+
+The new `api` Pod has a port named `http`, and `frontend` gets in. The name is resolved on each Pod, so the policy keeps working if `api` moves to another port number under the same name.
+</details>
+
+<details>
+<summary>5. Default deny egress</summary>
 
 Deny all egress:
 
@@ -300,7 +335,7 @@ spec:
 </details>
 
 <details>
-<summary>5. Internet, minus one address</summary>
+<summary>6. Internet, minus one address</summary>
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -326,11 +361,11 @@ On a cloud cluster, the same policy with `169.254.169.254/32` in `except` blocks
 </details>
 
 <details>
-<summary>6. Diagnose</summary>
+<summary>7. Diagnose</summary>
 
 a. Two list items are an **OR**: any Pod in `monitoring`, **or** Pods labelled `app=prometheus` in the policy's own namespace (`shop`). `grafana` matches the first. `other/prometheus` stays blocked: a `podSelector` alone only looks in the policy's namespace. Put both selectors in **one** item (no `-` before `podSelector`) for an AND.
 
-b. Port 80 is the Service's port. The policy matches the Pod's port, 8080 (or its name, see the bonus).
+b. Port 80 is the Service's port. The policy matches the Pod's port, 8080 (or its name, task 4).
 
 c. Cilium always lets a node reach the Pods running on it, so the kubelet's probes keep working: `cks-worker` gets 200. From another node the policy applies: `cks-cp` times out. Test policies from Pods, not from the node.
 
@@ -342,37 +377,16 @@ k -n shop get netpol default-deny-ingress -o jsonpath='{.spec.podSelector}{"\n"}
 ```
 </details>
 
-<details>
-<summary>Bonus: named port</summary>
-
-```sh
-# name the container port http (rolls out a new api Pod)
-k -n shop patch deployment api --type json -p '[{"op":"add","path":"/spec/template/spec/containers/0/ports/0/name","value":"http"}]'
-```
-
-```sh
-# edit the policy: port: http
-k -n shop edit netpol api-allow-frontend
-```
-
-```yaml
-    ports:
-    - protocol: TCP
-      port: http
-```
-
-The name is resolved on each Pod: a Pod without a port named `http` isn't matched by this rule.
-</details>
-
 ## Gotchas
 
-- **Policies only add.** No deny rules, no order: a connection is allowed if any policy selecting the Pod allows it. Once a policy selects a Pod for `Ingress` (or `Egress`), everything else in that direction is blocked.
-- **Both ends count.** If the client is egress-isolated and the server ingress-isolated, both need an allow (task 4).
+- **A selected Pod is isolated, per direction.** A Pod that no policy selects accepts and sends everything. Once any policy selects it with `Ingress` in `policyTypes`, only what a policy allows gets in. `Egress` works the same way, separately.
+- **Policies only add allows.** There are no deny rules and no order: a Pod accepts the sum of what all the policies selecting it allow. A "default deny" is just a policy that isolates and allows nothing, so it never wins over `api-allow-frontend` (task 2). To block traffic that a policy allows, change or delete that policy.
+- **Both ends count.** If the client is egress-isolated and the server ingress-isolated, both need an allow (task 5).
 - **`policyTypes` left out.** `Ingress` is always assumed; `Egress` only if the policy has `egress:` rules. A deny-all-egress policy must list `Egress`.
 - **DNS** goes first after a default deny egress, and over UDP **and** TCP 53.
 - **`ipBlock` is for addresses outside the cluster.** Whether it matches Pod IPs depends on the CNI: on Cilium it doesn't, so `0.0.0.0/0` does not let a Pod reach other Pods (checked on this lab with the server's ingress open).
-- **Test from Pods.** The Pod's own node always gets in on Cilium (task 6c); a check from the node proves nothing.
-- **No error for a policy that does nothing.** A wrong label, namespace or port is accepted silently: always run a check from an allowed and from a blocked Pod.
+- **Test from Pods.** The Pod's own node always gets in on Cilium (task 7c); a check from the node proves nothing.
+- **No error for a policy that does nothing.** A wrong label, namespace, port or port name is accepted silently (task 4): always run a check from an allowed and from a blocked Pod.
 
 ## Cleanup
 

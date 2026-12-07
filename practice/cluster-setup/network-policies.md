@@ -67,6 +67,22 @@ done
 
 Before any policy, all five are `allowed`.
 
+When a check surprises you, read the policy back as Kubernetes stored it:
+
+```sh
+# a policy in words (no name: every policy in the namespace)
+k -n shop describe netpol api-allow-frontend
+```
+
+What to look for:
+
+- `PodSelector: app=api`: the Pods the policy is about. Swapped selectors show up here.
+- `Allowing ingress traffic:`, then `To Port: 8080/TCP` and one `From:` block per list item. The selectors inside one block must all match; separate blocks are alternatives.
+- `<none> (Selected pods are isolated for ingress connectivity)`: nothing is allowed in that direction.
+- `Not affecting egress traffic`: this policy doesn't isolate egress.
+
+`describe` doesn't list the Pods a selector matches. Check the labels with `k -n shop get pod -l app=api`.
+
 ## Tasks
 
 Do them in order; each has a check. Solutions are at the end.
@@ -363,17 +379,17 @@ On a cloud cluster, the same policy with `169.254.169.254/32` in `except` blocks
 <details>
 <summary>7. Diagnose</summary>
 
-a. Two list items are an **OR**: any Pod in `monitoring`, **or** Pods labelled `app=prometheus` in the policy's own namespace (`shop`). `grafana` matches the first. `other/prometheus` stays blocked: a `podSelector` alone only looks in the policy's namespace. Put both selectors in **one** item (no `-` before `podSelector`) for an AND.
+a. Two list items are an **OR**: any Pod in `monitoring`, **or** Pods labelled `app=prometheus` in the policy's own namespace (`shop`). `grafana` matches the first. `other/prometheus` stays blocked: a `podSelector` alone only looks in the policy's namespace. Put both selectors in **one** item (no `-` before `podSelector`) for an AND. `k -n shop describe netpol` shows the difference: two `From:` blocks for the OR, one block with both selectors for the AND.
 
 b. Port 80 is the Service's port. The policy matches the Pod's port, 8080 (or its name, task 4).
 
 c. Cilium always lets a node reach the Pods running on it, so the kubelet's probes keep working: `cks-worker` gets 200. From another node the policy applies: `cks-cp` times out. Test policies from Pods, not from the node.
 
-d. No: `<none>` is how kubectl prints the empty selector `{}`, and `{}` selects **every** Pod in the namespace.
+d. No: `<none>` is how kubectl prints the empty selector `{}`, and `{}` selects **every** Pod in the namespace. `describe` says so: `PodSelector: <none> (Allowing the specific traffic to all pods in this namespace)`.
 
 ```sh
-# the selector as stored
-k -n shop get netpol default-deny-ingress -o jsonpath='{.spec.podSelector}{"\n"}'
+# the selector in words
+k -n shop describe netpol default-deny-ingress
 ```
 </details>
 
@@ -386,7 +402,7 @@ k -n shop get netpol default-deny-ingress -o jsonpath='{.spec.podSelector}{"\n"}
 - **DNS** goes first after a default deny egress, and over UDP **and** TCP 53.
 - **`ipBlock` is for addresses outside the cluster.** Whether it matches Pod IPs depends on the CNI: on Cilium it doesn't, so `0.0.0.0/0` does not let a Pod reach other Pods (checked on this lab with the server's ingress open).
 - **Test from Pods.** The Pod's own node always gets in on Cilium (task 7c); a check from the node proves nothing.
-- **No error for a policy that does nothing.** A wrong label, namespace, port or port name is accepted silently (task 4): always run a check from an allowed and from a blocked Pod.
+- **No error for a policy that does nothing.** A wrong label, namespace, port or port name is accepted silently (task 4): read it back with `k describe netpol`, and run a check from an allowed and from a blocked Pod.
 
 ## Cleanup
 

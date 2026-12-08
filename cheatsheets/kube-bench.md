@@ -2,13 +2,13 @@
 
 Commands run as root on a node. Install with `cluster/install-kube-bench.sh` (see the cluster README).
 
-kube-bench 0.16.0 maps Kubernetes up to 1.34, so on 1.37 pass `--benchmark cis-1.12`.
+kube-bench 0.17.0 maps Kubernetes up to 1.35, so on 1.37 pass `--benchmark cis-2.0`. Without it, kube-bench assumes 1.18 and loads an old benchmark with other check numbers.
 
 ## Run
 
 ```sh
-kube-bench run --targets master,controlplane,etcd,policies --benchmark cis-1.12   # control plane node
-kube-bench run --targets node --benchmark cis-1.12                                # worker node
+kube-bench run --targets master,controlplane,etcd,policies --benchmark cis-2.0   # control plane node
+kube-bench run --targets node --benchmark cis-2.0                                # worker node
 ```
 
 | Check ID starts with | `--targets` |
@@ -22,13 +22,13 @@ kube-bench run --targets node --benchmark cis-1.12                              
 ## Only the failures
 
 ```sh
-kube-bench run --targets master --benchmark cis-1.12 | grep '^\[FAIL\]'
+kube-bench run --targets master --benchmark cis-2.0 | grep '^\[FAIL\]'
 ```
 
 ## One check: details and remediation
 
 ```sh
-kube-bench run --targets master --benchmark cis-1.12 --check 1.3.2
+kube-bench run --targets master --benchmark cis-2.0 --check 1.3.2
 ```
 
 Re-run the same command after fixing to confirm the PASS.

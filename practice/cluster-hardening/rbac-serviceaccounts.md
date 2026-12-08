@@ -2,7 +2,7 @@
 
 CKS domain **Cluster Hardening**: "Use Role Based Access Controls to minimize exposure", "Exercise caution in using service accounts e.g. disable defaults, minimize permissions on newly created ones". Find out what a ServiceAccount may do, cut it down to what it needs, replace a token that never expires, and keep tokens out of Pods that don't call the API.
 
-Written on 2026-12-07 for Kubernetes v1.37, from the Kubernetes docs linked below. **Not run on the lab yet.**
+Written on 2026-12-07 for Kubernetes v1.37, from the Kubernetes docs linked below. Run on the lab on 2026-12-08: every check gives the result shown.
 
 Needs `--authorization-mode=Node,RBAC` on the API server, kubeadm's default. If you broke it in the CIS benchmark practice, finish its task 2 first: with `AlwaysAllow`, every check below answers yes.
 
@@ -17,6 +17,20 @@ Needs `--authorization-mode=Node,RBAC` on the API server, kubeadm's default. If 
 
 - Rules only allow. No deny, no order: a subject may do what any of its bindings allows, like [NetworkPolicies](../cluster-setup/network-policies.md#gotchas).
 - A ServiceAccount is the subject `system:serviceaccount:<namespace>:<name>`. Every namespace has one called `default`, used by every Pod that doesn't name another.
+
+## Reading the answers
+
+`k auth can-i <verb> <resource> -n <namespace> --as <subject>` asks the API server whether that request would be allowed, without sending it. It answers `yes` or `no` (exit code 0 or 1). With `--list` it prints a table instead: every resource and verb the subject is allowed in the namespace.
+
+A real request gets an HTTP status code. `curl -w '%{http_code}'` prints the number, kubectl turns the errors into messages:
+
+| Code | Name | Means | kubectl prints |
+|---|---|---|---|
+| `200` | OK | success: authenticated, then allowed | the result |
+| `401` | Unauthorized | authentication failed: the API server doesn't accept the credential, so it doesn't know who you are | `error: You must be logged in to the server (Unauthorized)` |
+| `403` | Forbidden | authenticated, then denied: it knows who you are, and no RBAC rule allows the request | `Error from server (Forbidden): ...` |
+
+Despite its name, `401` is about **who** you are (authentication), `403` about **what** you may do (authorization). When `can-i` answers `no`, the real request gets `403`.
 
 **Everything runs on the control plane**, as the `lima` user.
 
@@ -73,28 +87,38 @@ API='--kubeconfig /dev/null --server https://127.0.0.1:6443 --certificate-author
 
 `--kubeconfig /dev/null`: with the admin kubeconfig, kubectl also sends the admin's client certificate, and `--token` is ignored. See [Gotchas](../gotchas.md).
 
-The check used in tasks 4 and 5, what a Pod's own token may do (200 allowed, 403 denied):
+The check used in tasks 4 and 5: from inside a Pod, list the Pods, then the Secrets, with the Pod's own token, and print the HTTP code of each answer:
 
 ```sh
 # list Pods, then Secrets, with the token mounted in app
 k -n team-a exec app -- sh -c 'S=/var/run/secrets/kubernetes.io/serviceaccount; for r in pods secrets; do curl -s -o /dev/null -w "$r %{http_code}\n" --cacert $S/ca.crt -H "Authorization: Bearer $(cat $S/token)" https://kubernetes.default.svc/api/v1/namespaces/team-a/$r; done'
 ```
 
-Before any change: `pods 403`, `secrets 403`.
+Before any change: `pods 403`, `secrets 403`. Both `Forbidden`: the API server accepts the token and knows it's `default`, and RBAC gives `default` nothing. A token it rejects would get `401` (Unauthorized).
 
 ## Tasks
 
 Do them in order; each has a check. Solutions are at the end.
 
 1. **Audit.** What may `ci` do in `team-a`? May it read Secrets there? And in `default`?
-   Check: the full list, then two answers:
+   Check: the full list, then one `k auth can-i` per question, each answering `yes` or `no`:
    ```sh
    # everything ci may do in team-a
    k auth can-i --list -n team-a --as $CI
    ```
 
 2. **Least privilege.** `ci` only restarts and updates Deployments in `team-a`. Replace `ci-admin` with a Role `ci-deployer`: `get`, `list` and `patch` on Deployments, bound to `ci` by a RoleBinding `ci-deployer`.
-   Check: the restart works, the other two are `Forbidden`.
+   Check, first with `can-i`: `yes` for the `patch` a restart needs, `no` for the other two.
+   ```sh
+   # yes
+   k auth can-i patch deployments -n team-a --as $CI
+   ```
+   ```sh
+   # no
+   k auth can-i get secrets -n team-a --as $CI
+   k auth can-i delete deployments -n team-a --as $CI
+   ```
+   Then with the real requests: the restart works, the other two get `Forbidden` (403).
    ```sh
    # allowed
    k -n team-a rollout restart deployment web --as $CI
@@ -106,23 +130,30 @@ Do them in order; each has a check. Solutions are at the end.
    ```
 
 3. **Long-lived token.** The Secret `ci-token` holds a token for `ci` with no expiry. Remove it, and give the CI system a token valid for 1 hour instead.
-   Check, before: the Secret's token belongs to `ci`.
+   Check, before: the Secret's token belongs to `ci`, `whoami` prints `Username system:serviceaccount:team-a:ci`.
    ```sh
    # whose token is in the Secret?
    T=$(k -n team-a get secret ci-token -o jsonpath='{.data.token}' | base64 -d)
    k auth whoami $API --token "$T"
    ```
-   Check, after: the same `whoami` answers `Unauthorized`, and your new token belongs to `ci`.
+   Check, after: wait 10 seconds, then the same `whoami` gets `Unauthorized` (401): the API server no longer accepts the token. Your new token belongs to `ci`.
 
-4. **No token where none is needed.** `app` never calls the API, yet `default`'s token is mounted in it: the check from the setup gets `403`, not `401`, so the API server accepts the token. Make sure Pods running as `default` in `team-a` get no token.
-   Check: in a new `app` Pod, the token directory doesn't exist.
+4. **No token where none is needed.** `app` never calls the API, yet `default`'s token is mounted in it: the check from the setup gets `403` (Forbidden), not `401` (Unauthorized). The API server accepts the token and knows it's `default`, only RBAC stops it. Make sure Pods running as `default` in `team-a` get no token.
+   Check: in a new `app` Pod, the token directory doesn't exist (`No such file or directory`).
    ```sh
    # the token directory in app
    k -n team-a exec app -- ls /var/run/secrets/kubernetes.io/serviceaccount
    ```
 
 5. **Own ServiceAccount.** A Pod `reader` (same image and command as `app`) must list the Pods of `team-a` and nothing else, with its own ServiceAccount `pod-reader`. `default` stays without a token.
-   Check: the setup's check, run in `reader` instead of `app`: `pods 200`, `secrets 403`.
+   `kubectl run` has no flag for the ServiceAccount: generate the Pod's YAML into a file with `--dry-run=client -o yaml`, edit it, apply it.
+   Check: `can-i` answers `yes` for Pods, `no` for Secrets:
+   ```sh
+   # yes, then no
+   k auth can-i list pods -n team-a --as system:serviceaccount:team-a:pod-reader
+   k auth can-i list secrets -n team-a --as system:serviceaccount:team-a:pod-reader
+   ```
+   And the setup's check, run in `reader` instead of `app`: `pods 200` (success), `secrets 403` (Forbidden).
 
 6. **Diagnose.** Explain each result:
    - a. After task 2, `k auth can-i patch deployments --as $CI` answers `no`. Is the Role wrong?
@@ -141,7 +172,7 @@ k auth can-i get secrets -n team-a --as $CI
 k auth can-i get secrets -n default --as $CI
 ```
 
-`yes`, then `no`. `admin` is a ClusterRole, but `ci-admin` is a RoleBinding: it grants `admin`'s rules in `team-a` only. `admin` covers Secrets.
+`yes` in `team-a`, then `no` in `default`. `admin` is a ClusterRole, but `ci-admin` is a RoleBinding: it grants `admin`'s rules in `team-a` only. `admin` covers Secrets.
 
 Who is bound to what, in a namespace:
 
@@ -165,7 +196,7 @@ k -n team-a create rolebinding ci-deployer --role ci-deployer --serviceaccount t
 k -n team-a delete rolebinding ci-admin
 ```
 
-A binding's `roleRef` can't be changed: editing `ci-admin` to point at `ci-deployer` is refused. Create the new binding, then delete the old one.
+A binding's `roleRef` can't be changed: editing `ci-admin` to point at `ci-deployer` is refused with `roleRef: Invalid value: ...: field is immutable`. Create the new binding, then delete the old one.
 
 `rollout restart` reads the Deployment and patches an annotation into its Pod template: `get` and `patch`. `list` is for `k get deployments`.
 </details>
@@ -174,15 +205,19 @@ A binding's `roleRef` can't be changed: editing `ci-admin` to point at `ci-deplo
 <summary>3. Long-lived token</summary>
 
 ```sh
-# delete the Secret: its token stops working
+# delete the Secret: its token stops working within 10 seconds
 k -n team-a delete secret ci-token
 ```
+
+Not at once: the API server caches a successful token check for 10 seconds. The `whoami` you ran just before the deletion put the token in that cache, so the same `whoami` right after still answers `ci`.
 
 ```sh
 # a token for ci that expires in 1 hour, for the CI system
 T2=$(k -n team-a create token ci --duration 1h)
 k auth whoami $API --token "$T2"
 ```
+
+Its `whoami` has one more line than the Secret's token: `Extra: authentication.kubernetes.io/credential-id [JTI=...]`. A token from `create token` carries an ID, a Secret's token doesn't.
 
 The new token is stored nowhere in the cluster, so there is no Secret to leak, and it expires on its own. It's bound to the ServiceAccount: deleting `ci` revokes it early.
 </details>
@@ -199,11 +234,12 @@ k -n team-a patch serviceaccount default -p '{"automountServiceAccountToken": fa
 # the token is mounted when a Pod is created: recreate app
 k -n team-a delete pod app --now
 k -n team-a run app --image curlimages/curl:8.22.0 --command -- sleep 1d
+k -n team-a wait --for=condition=Ready pod/app
 ```
 
-`automountServiceAccountToken` also exists in the Pod spec, and the Pod's value wins over the ServiceAccount's. On the ServiceAccount, it covers every Pod that uses it, the ones created later included.
+`automountServiceAccountToken` also exists in the Pod spec, and the Pod's value wins over the ServiceAccount's. To set it on one Pod only, generate the YAML with `--dry-run=client -o yaml > app.yaml` and add `automountServiceAccountToken: false` under `spec` (see solution 5). On the ServiceAccount, it covers every Pod that uses it, the ones created later included.
 
-`403` meant the token was valid and `default` had no rights yet. One binding added to `default` later, and every Pod in the namespace would have had them.
+`403` (Forbidden) meant the token was accepted and `default` had no rights yet. One binding added to `default` later, and every Pod in the namespace would have had them.
 </details>
 
 <details>
@@ -216,24 +252,54 @@ k -n team-a create role pod-reader --verb get,list --resource pods
 k -n team-a create rolebinding pod-reader --role pod-reader --serviceaccount team-a:pod-reader
 ```
 
+`kubectl run` has no `--serviceaccount` flag. Write the Pod to a file instead of creating it, then edit the file:
+
 ```sh
-# a Pod running as pod-reader: kubectl run has no --serviceaccount flag
-k -n team-a run reader --image curlimages/curl:8.22.0 --overrides '{"spec":{"serviceAccountName":"pod-reader"}}' --command -- sleep 1d
+# the Pod's YAML, not sent to the cluster
+k -n team-a run reader --image curlimages/curl:8.22.0 --dry-run=client -o yaml --command -- sleep 1d > reader.yaml
+vi reader.yaml
 ```
 
-`pod-reader` has no `automountServiceAccountToken: false`, so `reader` gets its token. Or generate the Pod with `--dry-run=client -o yaml` and add `serviceAccountName: pod-reader` under `spec`.
+Add `serviceAccountName` under `spec`:
+
+```yaml
+spec:
+  serviceAccountName: pod-reader     # added
+  containers:
+  - command:
+    - sleep
+    - 1d
+    image: curlimages/curl:8.22.0
+    name: reader
+```
+
+```sh
+# create the Pod from the file
+k apply -f reader.yaml
+k -n team-a wait --for=condition=Ready pod/reader
+```
+
+`--dry-run=client` builds the object without creating it, `-o yaml` prints it. The YAML already holds `namespace: team-a`. It works for every field `run` and `create` have no flag for. In one line, without a file: `--overrides '{"spec":{"serviceAccountName":"pod-reader"}}'`.
+
+`pod-reader` has no `automountServiceAccountToken: false`, so `reader` gets its token.
 </details>
 
 <details>
 <summary>6. Diagnose</summary>
 
-a. No. `can-i` checks your current namespace, `default`, where `ci` has no Role. Add `-n team-a`.
+a. No. `can-i` checks your current namespace, `default`, where `ci` has no Role: `no` is the right answer there. With `-n team-a` it answers `yes`.
 
-b. `get secrets` without a name is a `list`, another verb. The Role grants only `get`. Even with `list` added, `resourceNames` only allows it with a field selector naming the object: `--field-selector metadata.name=db`.
+b. `get secrets` without a name is a `list`, another verb: the error says `cannot list resource "secrets"`. The Role grants only `get`. Even with `list` added, `resourceNames` only allows it with a field selector naming the object: `--field-selector metadata.name=db`.
 
 c. From [RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#workload-creation): creating Pods "implicitly grants access to many other resources in that namespace, such as Secrets". `ci` can create a Pod that mounts `db`, or one that runs as any ServiceAccount of `team-a`. `create pods` is worth as much as the namespace's Secrets and ServiceAccounts.
 
-d. No to both. A RoleBinding scopes the ClusterRole to its own namespace, `team-a`. And `view` doesn't include Secrets: reading them would give every ServiceAccount token stored in the namespace.
+d. No to both. A RoleBinding scopes the ClusterRole to its own namespace, `team-a`. And `view` doesn't include Secrets: reading them would give every ServiceAccount token stored in the namespace. Both of these answer `no`:
+
+```sh
+# another namespace, then Secrets
+k auth can-i list pods -n default --as $CI
+k auth can-i get secrets -n team-a --as $CI
+```
 </details>
 
 ## Gotchas
@@ -244,10 +310,12 @@ d. No to both. A RoleBinding scopes the ClusterRole to its own namespace, `team-
   k get rolebindings,clusterrolebindings -A -o wide
   ```
 - **`roleRef` can't change.** Create the new binding, then delete the old one (task 2).
-- **`can-i` uses your current namespace** (task 6a).
+- **`can-i` uses your current namespace** (task 6a). A `no` from the wrong namespace looks like a broken Role.
 - **A ClusterRole in a RoleBinding stays in that namespace** (task 6d).
 - **Tokens are mounted when the Pod is created.** `automountServiceAccountToken` changes need new Pods. The Pod's field wins over the ServiceAccount's.
-- **403 means the token works.** `401`: the API server rejects the token. `403`: it knows who you are, and the answer is no. A token that gets 403 today is still a credential.
+- **A deleted token works for up to 10 more seconds.** The API server caches successful token checks for 10 seconds, with no flag to change it ([source](https://github.com/kubernetes/kubernetes/blob/release-1.37/pkg/kubeapiserver/options/authentication.go)). Wait before checking a revocation (task 3).
+- **403 means the token works.** `401` (Unauthorized): the API server rejects the token, it doesn't know who you are. `403` (Forbidden): it knows who you are, and RBAC says no. A token that gets 403 today is still a credential.
+- **No flag for a field? Generate, then edit.** `k run ... --dry-run=client -o yaml > pod.yaml`, edit, `k apply -f pod.yaml` (task 5).
 - **`create pods` gives the namespace's Secrets and ServiceAccounts** (task 6c).
 - **`--token` on top of the admin kubeconfig still runs as admin**: see [Gotchas](../gotchas.md).
 

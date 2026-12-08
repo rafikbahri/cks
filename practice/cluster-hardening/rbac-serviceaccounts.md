@@ -2,7 +2,7 @@
 
 CKS domain **Cluster Hardening**: "Use Role Based Access Controls to minimize exposure", "Exercise caution in using service accounts e.g. disable defaults, minimize permissions on newly created ones". Find out what a ServiceAccount may do, cut it down to what it needs, replace a token that never expires, keep tokens out of Pods that don't call the API, and request tokens that are short-lived, meant for one service, or tied to one Pod.
 
-Written on 2026-12-07 for Kubernetes v1.37, from the Kubernetes docs linked below. Run on the lab on 2026-12-08: every check gives the result shown. **Task 6 was added after that run and isn't verified yet.**
+Written on 2026-12-07 for Kubernetes v1.37, from the Kubernetes docs linked below. Run on the lab on 2026-12-08: every check gives the result shown.
 
 Needs `--authorization-mode=Node,RBAC` on the API server, kubeadm's default. If you broke it in the CIS benchmark practice, finish its task 2 first: with `AlwaysAllow`, every check below answers yes.
 
@@ -317,7 +317,7 @@ k auth whoami $API --token "$V"
 k -n team-a create token ci --duration 10m --audience vault -o jsonpath='{.status.expirationTimestamp}{"\n"}'
 ```
 
-10 minutes is the minimum: `--duration 5m` is refused.
+10 minutes is the minimum: `--duration 5m` is refused with `spec.expirationSeconds: Invalid value: 300: may not specify a duration less than 10 minutes`.
 
 The same request by hand: a TokenRequest sent to the `token` subresource of `ci`. The API server sends it back completed with `status.token` and `status.expirationTimestamp`.
 
@@ -334,6 +334,8 @@ To see that `k create token` makes this same call, raise kubectl's log level:
 # the requests kubectl logs; the token itself goes to /dev/null
 k -n team-a create token ci -v 6 2>&1 >/dev/null | grep /token
 ```
+
+One line: `"Response" verb="POST" url="https://.../api/v1/namespaces/team-a/serviceaccounts/ci/token" status="201 Created"`.
 
 **b. Projected into a Pod**
 
@@ -378,7 +380,7 @@ k -n team-a wait --for=condition=Ready pod/vault-client
 
 The kubelet requests the token from the TokenRequest API, writes it to the file, and requests a new one once it is older than 80% of its lifetime (here 8 minutes) or 24 hours. The application must read the file again: a token read once at startup expires. See [Launch a Pod using service account token projection](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#launch-a-pod-using-service-account-token-projection).
 
-The API token every Pod gets by default works the same way. `reader` has a volume `kube-api-access-...`: a projected `serviceAccountToken` meant for the API server, plus the cluster CA (`kube-root-ca.crt`) and the namespace.
+The API token every Pod gets by default works the same way. `reader` has a volume `kube-api-access-...`: a projected `serviceAccountToken` meant for the API server (`expirationSeconds: 3607`), plus the cluster CA (`kube-root-ca.crt`) and the namespace. The API server may extend this injected token up to 1 year: `--service-account-extend-token-expiration`, on by default.
 
 ```sh
 # reader's default token volume
@@ -400,7 +402,9 @@ sleep 10
 k auth whoami $API --token "$R"
 ```
 
-The Pod must run as the token's ServiceAccount: a `ci` token bound to `reader` is refused. The tokens the kubelet requests for a Pod are bound to it the same way, so they die with the Pod. `--bound-object-kind` also accepts `Secret` and `Node`.
+`whoami` lists the Pod (`pod-name`, `pod-uid`) and its node (`node-name`, `node-uid`).
+
+The Pod must run as the token's ServiceAccount: a `ci` token bound to `reader` is refused with `cannot bind token for serviceaccount "ci" to pod running with different serviceaccount name.` The tokens the kubelet requests for a Pod are bound to it the same way, so they die with the Pod. `--bound-object-kind` also accepts `Secret` and `Node`.
 </details>
 
 <details>

@@ -1,8 +1,8 @@
 # Practice: Minimize RBAC exposure and ServiceAccount tokens
 
-CKS domain **Cluster Hardening**: "Use Role Based Access Controls to minimize exposure", "Exercise caution in using service accounts e.g. disable defaults, minimize permissions on newly created ones". Find out what a ServiceAccount may do, cut it down to what it needs, replace a token that never expires, and keep tokens out of Pods that don't call the API.
+CKS domain **Cluster Hardening**: "Use Role Based Access Controls to minimize exposure", "Exercise caution in using service accounts e.g. disable defaults, minimize permissions on newly created ones". Find out what a ServiceAccount may do, cut it down to what it needs, replace a token that never expires, keep tokens out of Pods that don't call the API, and request tokens that are short-lived, meant for one service, or tied to one Pod.
 
-Written on 2026-12-07 for Kubernetes v1.37, from the Kubernetes docs linked below. Run on the lab on 2026-12-08: every check gives the result shown.
+Written on 2026-12-07 for Kubernetes v1.37, from the Kubernetes docs linked below. Run on the lab on 2026-12-08: every check gives the result shown. **Task 6 was added after that run and isn't verified yet.**
 
 Needs `--authorization-mode=Node,RBAC` on the API server, kubeadm's default. If you broke it in the CIS benchmark practice, finish its task 2 first: with `AlwaysAllow`, every check below answers yes.
 
@@ -155,7 +155,22 @@ Do them in order; each has a check. Solutions are at the end.
    ```
    And the setup's check, run in `reader` instead of `app`: `pods 200` (success), `secrets 403` (Forbidden).
 
-6. **Diagnose.** Explain each result:
+6. **TokenRequest API.** Every token with an expiry comes from the TokenRequest API: a `create` on the ServiceAccount's `token` subresource. `k create token` calls it (task 3), and so does the kubelet for each Pod's token. Practice its three settings: lifetime, audience, and the object the token is bound to.
+
+   **a. Lifetime and audience.** A token for `ci`, valid 10 minutes, for another service called `vault`. Get it with `k create token`, then once more by sending the TokenRequest yourself with `k create --raw`.
+   Check: its expiry is 10 minutes from now, and the API server rejects it: `whoami` gets `Unauthorized` (401).
+
+   **b. Projected into a Pod.** A Pod `vault-client` (same image and command as `app`), running as `pod-reader`, gets no API token, only a `vault` token valid 10 minutes, in `/var/run/secrets/vault/token`. Generate it with `--dry-run=client -o yaml` into a file and edit it.
+   Check: the `vault` token is there, the API token isn't:
+   ```sh
+   # the first directory lists token, the second doesn't exist
+   k -n team-a exec vault-client -- ls /var/run/secrets/vault /var/run/secrets/kubernetes.io/serviceaccount
+   ```
+
+   **c. Bound to a Pod.** A token for `pod-reader` that dies with the Pod `reader`.
+   Check: `whoami` shows `authentication.kubernetes.io/pod-name [reader]`. Delete `reader`, wait 10 seconds: `Unauthorized` (401).
+
+7. **Diagnose.** Explain each result:
    - a. After task 2, `k auth can-i patch deployments --as $CI` answers `no`. Is the Role wrong?
    - b. A Role allows `get` on `secrets` with `resourceNames: [db]`. `k -n team-a get secret db` works for its subject, `k -n team-a get secrets` is `Forbidden`. Why?
    - c. Someone adds `create` on `pods` to `ci-deployer`. Why can `ci` now get at the `db` Secret, although no rule allows it?
@@ -285,7 +300,111 @@ k -n team-a wait --for=condition=Ready pod/reader
 </details>
 
 <details>
-<summary>6. Diagnose</summary>
+<summary>6. TokenRequest API</summary>
+
+**a. Lifetime and audience**
+
+```sh
+# 10 minutes, for vault: the token goes into a variable, not on screen
+V=$(k -n team-a create token ci --duration 10m --audience vault)
+k auth whoami $API --token "$V"
+```
+
+`Unauthorized` (401): the signature is valid, but the token is meant for `vault`, and the API server only accepts tokens meant for itself. Without `--audience`, the token is for the API server.
+
+```sh
+# the expiry, without printing the token: -o prints the TokenRequest the API server sends back
+k -n team-a create token ci --duration 10m --audience vault -o jsonpath='{.status.expirationTimestamp}{"\n"}'
+```
+
+10 minutes is the minimum: `--duration 5m` is refused.
+
+The same request by hand: a TokenRequest sent to the `token` subresource of `ci`. The API server sends it back completed with `status.token` and `status.expirationTimestamp`.
+
+```sh
+# a TokenRequest for vault, 600 seconds (prints the token)
+k create --raw /api/v1/namespaces/team-a/serviceaccounts/ci/token -f - <<'EOF'
+{"apiVersion": "authentication.k8s.io/v1", "kind": "TokenRequest", "spec": {"audiences": ["vault"], "expirationSeconds": 600}}
+EOF
+```
+
+To see that `k create token` makes this same call, raise kubectl's log level:
+
+```sh
+# the requests kubectl logs; the token itself goes to /dev/null
+k -n team-a create token ci -v 6 2>&1 >/dev/null | grep /token
+```
+
+**b. Projected into a Pod**
+
+```sh
+# the Pod's YAML, to edit
+k -n team-a run vault-client --image curlimages/curl:8.22.0 --dry-run=client -o yaml --command -- sleep 1d > vault-client.yaml
+vi vault-client.yaml
+```
+
+```yaml
+spec:
+  serviceAccountName: pod-reader          # added
+  automountServiceAccountToken: false     # added: no API token
+  containers:
+  - command:
+    - sleep
+    - 1d
+    image: curlimages/curl:8.22.0
+    name: vault-client
+    resources: {}
+    volumeMounts:                         # added, down to readOnly
+    - name: vault-token
+      mountPath: /var/run/secrets/vault
+      readOnly: true
+  dnsPolicy: ClusterFirst
+  restartPolicy: Always
+  volumes:                                # added, down to the end
+  - name: vault-token
+    projected:
+      sources:
+      - serviceAccountToken:
+          path: token
+          audience: vault
+          expirationSeconds: 600
+```
+
+```sh
+# create the Pod from the file
+k apply -f vault-client.yaml
+k -n team-a wait --for=condition=Ready pod/vault-client
+```
+
+The kubelet requests the token from the TokenRequest API, writes it to the file, and requests a new one once it is older than 80% of its lifetime (here 8 minutes) or 24 hours. The application must read the file again: a token read once at startup expires. See [Launch a Pod using service account token projection](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/#launch-a-pod-using-service-account-token-projection).
+
+The API token every Pod gets by default works the same way. `reader` has a volume `kube-api-access-...`: a projected `serviceAccountToken` meant for the API server, plus the cluster CA (`kube-root-ca.crt`) and the namespace.
+
+```sh
+# reader's default token volume
+k -n team-a get pod reader -o yaml | grep -A 20 '^  volumes:'
+```
+
+**c. Bound to a Pod**
+
+```sh
+# a token for pod-reader, valid as long as the Pod reader exists
+R=$(k -n team-a create token pod-reader --bound-object-kind Pod --bound-object-name reader)
+k auth whoami $API --token "$R"
+```
+
+```sh
+# delete the Pod, wait for the API server's token cache, try again
+k -n team-a delete pod reader --now
+sleep 10
+k auth whoami $API --token "$R"
+```
+
+The Pod must run as the token's ServiceAccount: a `ci` token bound to `reader` is refused. The tokens the kubelet requests for a Pod are bound to it the same way, so they die with the Pod. `--bound-object-kind` also accepts `Secret` and `Node`.
+</details>
+
+<details>
+<summary>7. Diagnose</summary>
 
 a. No. `can-i` checks your current namespace, `default`, where `ci` has no Role: `no` is the right answer there. With `-n team-a` it answers `yes`.
 
@@ -310,20 +429,23 @@ k auth can-i get secrets -n team-a --as $CI
   k get rolebindings,clusterrolebindings -A -o wide
   ```
 - **`roleRef` can't change.** Create the new binding, then delete the old one (task 2).
-- **`can-i` uses your current namespace** (task 6a). A `no` from the wrong namespace looks like a broken Role.
-- **A ClusterRole in a RoleBinding stays in that namespace** (task 6d).
+- **`can-i` uses your current namespace** (task 7a). A `no` from the wrong namespace looks like a broken Role.
+- **A ClusterRole in a RoleBinding stays in that namespace** (task 7d).
 - **Tokens are mounted when the Pod is created.** `automountServiceAccountToken` changes need new Pods. The Pod's field wins over the ServiceAccount's.
-- **A deleted token works for up to 10 more seconds.** The API server caches successful token checks for 10 seconds, with no flag to change it ([source](https://github.com/kubernetes/kubernetes/blob/release-1.37/pkg/kubeapiserver/options/authentication.go)). Wait before checking a revocation (task 3).
+- **A deleted token works for up to 10 more seconds.** The API server caches successful token checks for 10 seconds, with no flag to change it ([source](https://github.com/kubernetes/kubernetes/blob/release-1.37/pkg/kubeapiserver/options/authentication.go)). Wait before checking a revocation (tasks 3 and 6c).
+- **A token is for one audience.** A valid token meant for `vault` gets `401` (Unauthorized) from the API server (task 6a).
+- **Projected tokens rotate.** The kubelet writes a new token once the old one is older than 80% of its lifetime: the application must read the file again (task 6b).
 - **403 means the token works.** `401` (Unauthorized): the API server rejects the token, it doesn't know who you are. `403` (Forbidden): it knows who you are, and RBAC says no. A token that gets 403 today is still a credential.
 - **No flag for a field? Generate, then edit.** `k run ... --dry-run=client -o yaml > pod.yaml`, edit, `k apply -f pod.yaml` (task 5).
-- **`create pods` gives the namespace's Secrets and ServiceAccounts** (task 6c).
+- **`create pods` gives the namespace's Secrets and ServiceAccounts** (task 7c).
 - **`--token` on top of the admin kubeconfig still runs as admin**: see [Gotchas](../gotchas.md).
 
 ## Cleanup
 
 ```sh
-# the namespace, with its ServiceAccounts, Roles and bindings
+# the namespace, with its ServiceAccounts, Roles and bindings, and the generated manifests
 k delete ns team-a
+rm -f reader.yaml vault-client.yaml
 ```
 
 ## References

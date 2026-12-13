@@ -43,7 +43,7 @@ Competencies copied from the [CKS curriculum v1.37](https://github.com/cncf/curr
 
 | Competency | Practice | Status |
 |---|---|---|
-| Use appropriate pod security standards | none | Not started |
+| Use appropriate pod security standards | [Pod Security](practice/microservice-vulnerabilities/pod-security.md) | Done, 2026-12-13 |
 | Manage kubernetes secrets | none | Not started |
 | Understand and implement isolation techniques (multi-tenancy, sandboxed containers, etc.) | none | Not started |
 | Implement Pod-to-Pod encryption (Cilium, Istio) | none | Not started |

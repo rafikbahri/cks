@@ -58,6 +58,36 @@ k explain pod.spec.tolerations
     effect: NoSchedule
 ```
 
+## The UID an image runs as
+
+`runAsNonRoot: true` needs a numeric user. The kubelet refuses a name with `image has non-numeric user (curl_user), cannot verify user is non-root`. Run the image once as its own user, to read the UID: no `securityContext`, in a namespace that doesn't enforce `restricted` (it would refuse the Pod).
+
+```sh
+# prints the image's user, then deletes the Pod
+k -n default run uidcheck --image curlimages/curl:8.22.0 --restart=Never --rm -i --command -- id
+```
+
+```
+uid=100(curl_user) gid=101(curl_group) groups=101(curl_group)
+```
+
+Then set `runAsUser: 100` in the Pod's `securityContext`.
+
+- `--command -- id` replaces the image's command: the image needs `id` (distroless images don't have it).
+- The container can exit before kubectl attaches to it. kubectl then prints `couldn't attach to pod/uidcheck, falling back to streaming logs`, and the line twice: harmless.
+
+## Pod Security: `enforce=privileged`
+
+The label `pod-security.kubernetes.io/enforce=privileged` turns Pod Security off for a namespace: the `privileged` level has no rules, so every Pod is accepted. With no label and no cluster-wide default, a namespace already behaves this way.
+
+Used for:
+
+- **Opting out of a stricter cluster-wide default**, set in the API server's admission configuration.
+- **Making the choice explicit**: "privileged on purpose", not "forgot to label".
+- **Allowing everything while still seeing violations**, with `warn` and `audit` labels at a stricter level.
+
+In such a namespace, whoever can create a Pod can become root on the node. Keep it for infrastructure workloads, and restrict with RBAC who can create Pods there and who can change the namespace's labels.
+
 ## Find files by name
 
 `-iname` ignores case, `-type d` directories, `-type f` files.

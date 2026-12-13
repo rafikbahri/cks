@@ -78,24 +78,19 @@ Do them in order; each has a check. Solutions are at the end.
 <summary>1. Audit</summary>
 
 ```sh
-# the flag in the API server's manifest: 0, not configured
+# count the flag in the API server's manifest
 sudo grep -c -- --encryption-provider-config /etc/kubernetes/manifests/kube-apiserver.yaml
 ```
 
-```
-0
-```
+`0`: encryption at rest isn't configured.
 
 ```sh
-# the API gives base64: anyone who can read it decodes it
+# the password as the API gives it, then decoded
 k -n bank get secret db-creds -o jsonpath='{.data.password}'; echo
 k -n bank get secret db-creds -o jsonpath='{.data.password}' | base64 -d; echo
 ```
 
-```
-ZGVtby1QYXNzdzByZA==
-demo-Passw0rd
-```
+`ZGVtby1QYXNzdzByZA==`, then `demo-Passw0rd`: anyone who can read the Secret decodes it.
 
 ```sh
 # etcdctl in the etcd Pod, with etcd's certificate: a function for every task that reads etcd
@@ -109,26 +104,13 @@ A shell function lasts as long as the shell: define it again in a new one.
 ```sh
 # a Secret's key in etcd: /registry/secrets/<namespace>/<name>
 etcd get /registry/secrets/bank/db-creds --keys-only
-```
-
-```
-/registry/secrets/bank/db-creds
-
-```
-
-```sh
 # the start of the value, unprintable bytes as dots
 etcd get /registry/secrets/bank/db-creds --print-value-only | head -c 120 | tr -c '[:print:]' '.'; echo
-# lines that contain the password: 1, it's there in plain text
+# count the lines that contain the password
 etcd get /registry/secrets/bank/db-creds --print-value-only | grep -ac demo-Passw0rd
 ```
 
-```
-k8s.....v1..Secret........db-creds....bank".*$a6579db8-a044-43a0-bc6c-7e3697eea56a2.8.B...........u..kubectl-create..Upd
-1
-```
-
-`k8s` then binary: the object in protobuf, not encrypted. In etcd the value isn't even base64: `grep` finds the password as it was typed.
+The key exists: `/registry/secrets/bank/db-creds`. The value starts with `k8s`, then the object in protobuf, readable in places (`Secret`, `db-creds`, `bank`): not encrypted. `grep` counts `1`: in etcd the password isn't even base64, it's stored as it was typed.
 </details>
 
 <details>
@@ -140,20 +122,13 @@ AS="--as system:serviceaccount:bank:reporter"
 k -n bank get secret db-creds $AS
 ```
 
-```
-Error from server (Forbidden): secrets "db-creds" is forbidden: User "system:serviceaccount:bank:reporter" cannot get resource "secrets" in API group "" in the namespace "bank"
-```
-
-`get` is refused. But `list` returns whole objects, data included:
+Refused: `User "system:serviceaccount:bank:reporter" cannot get resource "secrets"`. But `list` returns whole objects, data included:
 
 ```sh
 k -n bank get secrets $AS -o jsonpath='{range .items[*]}{.metadata.name}: {.data}{"\n"}{end}'
 ```
 
-```
-api-token: {"token":"ZGVtby1Ub2tlbjQy"}
-db-creds: {"password":"ZGVtby1QYXNzdzByZA==","username":"YXBw"}
-```
+Both Secrets, with their data: `api-token: {"token":"ZGVtby1Ub2tlbjQy"}` and `db-creds: {"password":"ZGVtby1QYXNzdzByZA==","username":"YXBw"}`.
 
 `list` on Secrets reads every Secret of the namespace, the ones created later too. Replace it with `get` on one name:
 
@@ -171,21 +146,14 @@ k -n bank auth can-i get secret/db-creds $AS
 k -n bank auth can-i get secret/api-token $AS
 ```
 
-```
-no
-yes
-no
-```
+`no`, `yes`, `no`.
 
 ```sh
 k -n bank get secret db-creds $AS -o jsonpath='{.data.username}' | base64 -d; echo
 k -n bank get secrets $AS
 ```
 
-```
-app
-Error from server (Forbidden): secrets is forbidden: User "system:serviceaccount:bank:reporter" cannot list resource "secrets" in API group "" in the namespace "bank"
-```
+`app`, then refused: `cannot list resource "secrets"`.
 </details>
 
 <details>
@@ -230,13 +198,7 @@ k -n bank exec app -- cat /etc/db/password; echo
 k -n bank exec app -- printenv DB_PASSWORD
 ```
 
-```
-total 8
--r--------    1 root     root            13 Dec 13 15:55 password
--r--------    1 root     root             3 Dec 13 15:55 username
-demo-Passw0rd
-demo-Passw0rd
-```
+Two files, `password` and `username`, both `-r--------` and owned by `root`. The file and the env var both give `demo-Passw0rd`.
 
 ```sh
 # a new password: create the Secret again, and replace it
@@ -244,16 +206,13 @@ k -n bank create secret generic db-creds --from-literal=username=app --from-lite
 ```
 
 ```sh
-# repeat until it changes: 65 s on the lab
+# the file: repeat until it changes
 k -n bank exec app -- cat /etc/db/password; echo
-# never changes
+# the env var
 k -n bank exec app -- printenv DB_PASSWORD
 ```
 
-```
-demo-Rotated1
-demo-Passw0rd
-```
+The file gives `demo-Rotated1` after about a minute (65 s on the lab). The env var still gives `demo-Passw0rd`.
 
 The kubelet updates the files of a Secret volume on its next sync, without restarting anything. An env var is set once, when the container starts: to get the new value, restart the Pod (for a Deployment, `k rollout restart`).
 </details>
@@ -292,23 +251,11 @@ unset KEY
 `aescbc` first: it encrypts every write. `identity` second: the API server still reads the Secrets written before, in plain text.
 
 ```sh
-# the configuration, key hidden
+# check the file without showing the key
 sudo sed 's/secret: .*/secret: <hidden>/' /etc/kubernetes/enc/config.yaml
 ```
 
-```yaml
-apiVersion: apiserver.config.k8s.io/v1
-kind: EncryptionConfiguration
-resources:
-- resources:
-  - secrets
-  providers:
-  - aescbc:
-      keys:
-      - name: key1
-        secret: <hidden>
-  - identity: {}
-```
+The configuration above, with `<hidden>` in place of the key.
 
 ```sh
 sudo vi /etc/kubernetes/manifests/kube-apiserver.yaml
@@ -338,50 +285,35 @@ spec:
 ```
 
 ```sh
-# only the three additions: the line numbers depend on your manifest
+# compare with the backup
 sudo diff /root/kube-apiserver.yaml.enc.bak /etc/kubernetes/manifests/kube-apiserver.yaml
 ```
 
-```
-21a22
->     - --encryption-provider-config=/etc/kubernetes/enc/config.yaml
-83a85,87
->     - mountPath: /etc/kubernetes/enc
->       name: enc
->       readOnly: true
-108a113,116
->   - hostPath:
->       path: /etc/kubernetes/enc
->       type: Directory
->     name: enc
-```
+Only the three additions, as `>` lines.
 
 ```sh
-# the kubelet restarts the API server: ready after 45 s on the lab
+# the kubelet restarts the API server: wait until it's ready
 sudo crictl ps --name kube-apiserver
 k get --raw /readyz
 ```
 
+`ok` after 45 s on the lab.
+
 ```sh
 # a new Secret
 k -n bank create secret generic session-key --from-literal=key=demo-Session9
+# the start of its value in etcd
 etcd get /registry/secrets/bank/session-key --print-value-only | head -c 40 | tr -c '[:print:]' '.'; echo
-# 0: not in plain text
+# count the lines with the value in plain text: the new Secret, then the old one
 etcd get /registry/secrets/bank/session-key --print-value-only | grep -ac demo-Session9
-# 1: the old Secret is still in plain text
 etcd get /registry/secrets/bank/db-creds --print-value-only | grep -ac demo-Rotated1
-# the API decrypts
+# through the API
 k -n bank get secret session-key -o jsonpath='{.data.key}' | base64 -d; echo
 ```
 
-```
-k8s:enc:aescbc:v1:key1:..[.|......)g..|.
-0
-1
-demo-Session9
-```
-
-The prefix names how the value is encrypted: `aescbc`, with the key named `key1`. After it, only encrypted bytes.
+- `session-key` starts with `k8s:enc:aescbc:v1:key1:`, then only encrypted bytes. The prefix names how the value is encrypted: `aescbc`, with the key named `key1`.
+- `grep` counts `0` for `session-key`, and `1` for `db-creds`: the old Secret is still in plain text.
+- The API still gives `demo-Session9`: it decrypts.
 </details>
 
 <details>
@@ -390,9 +322,10 @@ The prefix names how the value is encrypted: `aescbc`, with the key named `key1`
 The configuration only applies to writes. Rewrite every Secret: read them all, then replace each one with itself.
 
 ```sh
-# one line "secret/<name> replaced" per Secret: 6 on the lab
 k get secrets -A -o json | k replace -f -
 ```
+
+One line `secret/<name> replaced` per Secret: 6 on the lab.
 
 ```sh
 # every Secret in etcd, and how many start with the prefix of key1
@@ -404,19 +337,14 @@ done
 echo "Secrets in etcd: $total, encrypted with key1: $enc"
 ```
 
-```
-Secrets in etcd: 6, encrypted with key1: 6
-```
+The two numbers are equal: `Secrets in etcd: 6, encrypted with key1: 6` on the lab.
 
 ```sh
 etcd get /registry/secrets/bank/db-creds --print-value-only | head -c 40 | tr -c '[:print:]' '.'; echo
 etcd get /registry/secrets/bank/db-creds --print-value-only | grep -ac demo-Rotated1
 ```
 
-```
-k8s:enc:aescbc:v1:key1:&;.........B~.`L.
-0
-```
+`db-creds` now starts with `k8s:enc:aescbc:v1:key1:`, and `grep` counts `0`.
 </details>
 
 <details>
@@ -428,11 +356,7 @@ a. Encryption at rest protects what etcd stores: its files on disk, its backups,
 k -n bank get secret db-creds --as system:serviceaccount:bank:reporter -o jsonpath='{.data.password}' | base64 -d; echo
 ```
 
-```
-demo-Rotated1
-```
-
-Who reads a Secret through the API is RBAC's job (task 2).
+`demo-Rotated1`. Who reads a Secret through the API is RBAC's job (task 2).
 
 b. The first provider encrypts the writes: `identity` writes in plain text. To read, the API server takes the provider that matches the value's prefix: the encrypted Secrets start with `k8s:enc:aescbc:v1:key1:`, and `aescbc` with `key1` is still in the list. The cleanup uses this to decrypt. After its step 1:
 
@@ -442,11 +366,7 @@ etcd get /registry/secrets/bank/written-plain --print-value-only | head -c 60 | 
 etcd get /registry/secrets/bank/written-plain --print-value-only | grep -ac demo-Plain7
 ```
 
-```
-secret/written-plain created
-k8s.....v1..Secret........written-plain....bank".*$b3ff16e0-
-1
-```
+`written-plain` starts with `k8s`, then readable protobuf, without the `k8s:enc:` prefix, and `grep` counts `1`: in plain text.
 
 c. Without `aescbc`, no provider matches the prefix `k8s:enc:aescbc:v1:key1:`: no Secret can be read.
 
@@ -467,41 +387,30 @@ EOF
 sudo crictl stop $(sudo crictl ps --name kube-apiserver -q)
 ```
 
-It answers again after 84 s on the lab, never ready:
+It answers again after 84 s on the lab, but is never ready:
 
 ```sh
 k get --raw '/readyz?verbose' 2>&1 | sed 's/\\n/\n/g' | head -8
 ```
 
-```
-Error from server (InternalError): an error on the server ("[+]ping ok
-[+]log ok
-[+]etcd ok
-[+]etcd-readiness ok
-[-]informer-sync failed: reason withheld
-[+]poststarthook/start-apiserver-admission-initializer ok
-[+]poststarthook/generic-apiserver-start-informers ok
-[+]poststarthook/priority-and-fairness-config-consumer ok
-```
+An error that lists the checks: all `ok` except `[-]informer-sync failed: reason withheld`.
 
 ```sh
 k -n bank get secret db-creds
 k -n bank get secrets
 ```
 
-```
-Error from server (InternalError): Internal error occurred: StorageError: corrupt object, Code: 7, Key: /secrets/bank/db-creds, ResourceVersion: 0, AdditionalErrorMsg: data from the storage is not transformable revision=0: no matching prefix found
-Error from server (StorageReadError): failed to read one or more secrets from the storage: StorageError: corrupt object, Code: 7, Key: /registry/secrets/bank/db-creds, ResourceVersion: 0, AdditionalErrorMsg: data from the storage is not transformable revision=0: no matching prefix found
-```
+Both fail:
+
+- `get`: `Error from server (InternalError): Internal error occurred: StorageError: corrupt object, Code: 7, Key: /secrets/bank/db-creds, ResourceVersion: 0, AdditionalErrorMsg: data from the storage is not transformable revision=0: no matching prefix found`
+- `list`: `Error from server (StorageReadError): failed to read one or more secrets from the storage`, then the same error for `db-creds`.
 
 ```sh
-# other resources: fine
+# another resource
 k -n bank get sa default -o name
 ```
 
-```
-serviceaccount/default
-```
+`serviceaccount/default`: other resources still work.
 
 - `no matching prefix found`: the value is encrypted, and no provider of the configuration can decrypt it.
 - `informer-sync failed`: the API server keeps its own caches of some resources, Secrets among them, and waits for them before being ready. The Secrets can't be loaded, so it never becomes ready. `reason withheld`: the API server doesn't give the reason to clients.
@@ -512,14 +421,11 @@ Put the key back:
 ```sh
 sudo cp -p /etc/kubernetes/enc/aescbc.yaml /etc/kubernetes/enc/config.yaml
 sudo crictl stop $(sudo crictl ps --name kube-apiserver -q)
-# ok after 45 s on the lab
 k get --raw /readyz
 k -n bank get secret db-creds -o jsonpath='{.data.username}' | base64 -d; echo
 ```
 
-```
-app
-```
+`ok` after 45 s on the lab, and the username reads `app` again.
 
 The key is the only way to read the encrypted Secrets: lose it, and they're lost. To turn encryption off, decrypt first, then remove the configuration: that's the cleanup.
 </details>
@@ -560,9 +466,10 @@ sudo vi /etc/kubernetes/enc/config.yaml
 
 ```sh
 sudo crictl stop $(sudo crictl ps --name kube-apiserver -q)
-# ok after 84 s on the lab
 k get --raw /readyz
 ```
+
+`ok` after 84 s on the lab.
 
 Step 2: rewrite every Secret, now in plain text, and check that none is left encrypted.
 
@@ -579,22 +486,17 @@ done
 echo "Secrets in etcd: $total, encrypted with key1: $enc"
 ```
 
-```
-Secrets in etcd: 5, encrypted with key1: 0
-```
-
-The total depends on your cluster's Secrets: what matters is `encrypted with key1: 0`.
+What matters is `encrypted with key1: 0`. The total depends on your cluster's Secrets: 5 on the lab.
 
 Step 3, only once it says 0: the manifest from before, then the configuration and the key.
 
 ```sh
 sudo cp /root/kube-apiserver.yaml.enc.bak /etc/kubernetes/manifests/kube-apiserver.yaml
-# ok after 45 s on the lab
 k get --raw /readyz
 sudo rm -r /etc/kubernetes/enc /root/kube-apiserver.yaml.enc.bak
 ```
 
-Restore the manifest before removing the directory: while the flag is there, the API server needs it to start.
+Wait for `ok` before removing the directory (45 s on the lab): while the flag is there, the API server needs it to start.
 
 ```sh
 k delete ns bank

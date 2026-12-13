@@ -370,7 +370,20 @@ b. The image's user is a name, `curl_user`. The kubelet can't tell if a name is 
 container has runAsNonRoot and image has non-numeric user (curl_user), cannot verify user is non-root (pod: "named-user_apps(...)", container: curl)
 ```
 
-Set a numeric user: `runAsUser: 100` (the UID of `curl_user` in that image). The Pod starts, and `id` shows `uid=100(curl_user) gid=101(curl_group)`.
+Set a numeric user: the UID of `curl_user` in that image. To find it, run the image once as its own user: no `securityContext`, in a namespace that doesn't enforce `restricted` (`apps` would refuse the Pod).
+
+```sh
+# prints the image's user, then deletes the Pod
+k -n default run uidcheck --image curlimages/curl:8.22.0 --restart=Never --rm -i --command -- id
+```
+
+```
+uid=100(curl_user) gid=101(curl_group) groups=101(curl_group)
+```
+
+The container can exit before kubectl attaches to it. kubectl then prints `couldn't attach to pod/uidcheck, falling back to streaming logs`, and the line twice: harmless.
+
+Add `runAsUser: 100` to the Pod's `securityContext`: the Pod starts, and `id` inside it shows the same line.
 
 c. With `enforce` set and no `warn` label, `warn` takes the `enforce` level and version, and `warn` is checked on Deployments too. That's why the warning says `restricted:v1.37`, the version pinned on `enforce`, while an explicit `warn` label with no version gives `restricted:latest`. Source: `PolicyToEvaluate`, "Default warn to the enforce level when explicitly set to a more restrictive level".
 

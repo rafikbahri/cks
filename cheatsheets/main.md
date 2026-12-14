@@ -34,6 +34,16 @@ ctr -n k8s.io run --rm registry.k8s.io/kube-apiserver:v1.37.3 tmp kube-apiserver
 
 Same flags in the docs: `https://kubernetes.io/docs/reference/command-line-tools-reference/<component>/`
 
+## Restart the API server
+
+The kubelet restarts it by itself when its manifest changes, not when a file the manifest points to changes (encryption, admission or authentication config). Then stop its container: the kubelet starts a new one, from the same manifest.
+
+```sh
+sudo crictl stop $(sudo crictl ps --name kube-apiserver -q)
+sudo crictl ps -a --name kube-apiserver     # new container, ATTEMPT one higher, the old one Exited
+k get --raw /readyz                          # repeat until ok
+```
+
 ## Taints and tolerations
 
 ```sh
@@ -87,6 +97,39 @@ Used for:
 - **Allowing everything while still seeing violations**, with `warn` and `audit` labels at a stricter level.
 
 In such a namespace, whoever can create a Pod can become root on the node. Keep it for infrastructure workloads, and restrict with RBAC who can create Pods there and who can change the namespace's labels.
+
+## Rewrite objects through a pipe: `k replace -f -`
+
+`-f -` reads the manifest from stdin. `replace` sends the whole object, and only works on one that exists: the opposite of `create`.
+
+```sh
+# change an existing Secret with a generator: create alone fails with AlreadyExists
+# give every key: replace drops the ones left out
+k -n bank create secret generic db-creds --from-literal=username=app --from-literal=password=demo-Rotated1 --dry-run=client -o yaml | k replace -f -
+```
+
+```sh
+# write every Secret again, unchanged: stored with the first provider of the encryption config
+k get secrets -A -o json | k replace -f -
+```
+
+After changing the encryption config, the second one encrypts the Secrets that exist, or decrypts them with `identity` first. Then check in etcd: [Secrets practice](../practice/microservice-vulnerabilities/secrets.md), task 5 and the cleanup.
+
+It works on any resource: the API server stores each object again, with its current settings. Worth it for the resources in the encryption config's `resources:` list, like `k get configmaps -A -o json | k replace -f -` if `configmaps` is in it.
+
+- **Deployments:** no rollout. The `generation` goes up, but the ReplicaSet and its Pods stay the same.
+- **Pods:** same UID, no restart.
+- **Admission runs again:** Pod Security can warn about objects that were already there.
+
+To change a Pod, `--force`: most of a Pod's spec can't change, so kubectl deletes the Pod, then creates it from the file.
+
+```sh
+k get pod web -o yaml > pod.yaml
+vi pod.yaml
+k replace --force -f pod.yaml
+```
+
+Without `--force`, a change to the command is refused with `pod updates may not change fields other than spec.containers[*].image, ...`: the message lists what can change in place. With it, the Pod gets a new UID.
 
 ## Find files by name
 

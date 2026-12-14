@@ -284,12 +284,19 @@ spec:
     name: enc
 ```
 
+Optional: a second flag makes the API server reload the configuration when the file changes, with no restart *(docs, not run on the lab)*. Without it, every change to the file needs a restart (task 6c, the cleanup).
+
+```yaml
+    - --encryption-provider-config=/etc/kubernetes/enc/config.yaml
+    - --encryption-provider-config-automatic-reload=true             # optional
+```
+
 ```sh
 # compare with the backup
 sudo diff /root/kube-apiserver.yaml.enc.bak /etc/kubernetes/manifests/kube-apiserver.yaml
 ```
 
-Only the three additions, as `>` lines.
+Only the three additions, as `>` lines (four with the optional flag).
 
 ```sh
 # the kubelet restarts the API server: wait until it's ready
@@ -437,7 +444,7 @@ The key is the only way to read the encrypted Secrets: lose it, and they're lost
 - **A new configuration only encrypts new writes.** Rewrite every Secret with `k get secrets -A -o json | k replace -f -`, then check in etcd (task 5).
 - **The first provider writes, the prefix chooses who reads** (task 6b).
 - **Never remove the key while a Secret is still encrypted.** Without it, no Secret can be read, and the API server is never ready (task 6c). Decrypt first: the cleanup.
-- **The API server reads the configuration when it starts:** after changing the file, restart it with `sudo crictl stop $(sudo crictl ps --name kube-apiserver -q)`, unless it runs with `--encryption-provider-config-automatic-reload` *(docs)*.
+- **The API server reads the configuration when it starts:** after changing the file, restart it with `sudo crictl stop $(sudo crictl ps --name kube-apiserver -q)`, unless it runs with `--encryption-provider-config-automatic-reload=true` (task 4) *(docs)*.
 - **Mount the configuration's directory** in the API server's Pod: the flag alone points to a file the container can't see.
 - **The key is a file on the control plane.** Directory `700`, file `600`, root only. `kms` keeps the key off the node *(docs)*.
 - **Encryption at rest doesn't restrict the API:** RBAC does (task 6a).

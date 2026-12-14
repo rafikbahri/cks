@@ -115,6 +115,22 @@ k get secrets -A -o json | k replace -f -
 
 After changing the encryption config, the second one encrypts the Secrets that exist, or decrypts them with `identity` first. Then check in etcd: [Secrets practice](../practice/microservice-vulnerabilities/secrets.md), task 5 and the cleanup.
 
+It works on any resource: the API server stores each object again, with its current settings. Worth it for the resources in the encryption config's `resources:` list, like `k get configmaps -A -o json | k replace -f -` if `configmaps` is in it.
+
+- **Deployments:** no rollout. The `generation` goes up, but the ReplicaSet and its Pods stay the same.
+- **Pods:** same UID, no restart.
+- **Admission runs again:** Pod Security can warn about objects that were already there.
+
+To change a Pod, `--force`: most of a Pod's spec can't change, so kubectl deletes the Pod, then creates it from the file.
+
+```sh
+k get pod web -o yaml > pod.yaml
+vi pod.yaml
+k replace --force -f pod.yaml
+```
+
+Without `--force`, a change to the command is refused with `pod updates may not change fields other than spec.containers[*].image, ...`: the message lists what can change in place. With it, the Pod gets a new UID.
+
 ## Find files by name
 
 `-iname` ignores case, `-type d` directories, `-type f` files.

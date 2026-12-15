@@ -65,7 +65,7 @@ Competencies copied from the [CKS curriculum v1.37](https://github.com/cncf/curr
 | Detect threats within physical infrastructure, apps, networks, data, users and workloads | none | Not started |
 | Investigate and identify phases of attack and bad actors within the environment | none | Not started |
 | Ensure immutability of containers at runtime | none | Not started |
-| Use Kubernetes audit logs to monitor access | none | Not started |
+| Use Kubernetes audit logs to monitor access | [Audit logs](practice/runtime-security/audit-logs.md) | Done, 2026-12-14 |
 
 ## Cheatsheets
 

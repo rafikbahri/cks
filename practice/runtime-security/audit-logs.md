@@ -2,7 +2,7 @@
 
 CKS domain **Monitoring, Logging and Runtime Security**: "Use Kubernetes audit logs to monitor access". Write an audit policy, turn auditing on in the API server, keep Secret values out of the log, find who did what with `jq`, and recognize the mistakes that keep the API server from starting.
 
-Written on 2026-12-14 for Kubernetes v1.37. Run on the lab on 2026-12-14: every check gives the result shown. Statements marked *(docs)* come from the Kubernetes docs linked below and weren't run.
+Written on 2026-12-14 for Kubernetes v1.37. Run on the lab on 2026-12-14: every check gives the result shown. Statements marked *(docs)* come from the Kubernetes docs page they link to, and weren't run on the lab.
 
 ## How auditing works
 
@@ -14,7 +14,7 @@ The policy is a list of rules. **The first rule that matches a request decides i
 |---|---|
 | `None` | no event |
 | `Metadata` | who (user, groups, impersonated user), what (verb, resource, namespace, name), when, from where (source IP, user agent), the answer's code, annotations. No object |
-| `Request` | the metadata and the object sent *(docs)* |
+| `Request` | the metadata and the object sent, for requests to resources only *([docs](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/#audit-policy))* |
 | `RequestResponse` | the metadata, the object sent and the object returned |
 
 A request goes through stages, and each stage can give an event:
@@ -24,17 +24,17 @@ A request goes through stages, and each stage can give an event:
 | `RequestReceived` | the request has just arrived |
 | `ResponseStarted` | the response has started, for requests that last, like `watch` |
 | `ResponseComplete` | the response is complete |
-| `Panic` | the API server panicked *(docs)* |
+| `Panic` | a panic occurred *([docs](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/))* |
 
-A rule matches on `users`, `userGroups`, `verbs`, `resources` (group, resources, resourceNames), `namespaces` and `nonResourceURLs` *(docs)*. `omitStages` drops stages, for every rule or for one.
+A rule matches on `users`, `userGroups`, `verbs`, `resources`, `namespaces` and `nonResourceURLs` *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-PolicyRule))*. An entry of `resources` has a `group`, `resources` and `resourceNames` *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-GroupResources))*. `omitStages` drops stages for the whole policy, as in task 2, or for one rule *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-PolicyRule))*.
 
-The API server's flags, as `kube-apiserver --help` describes them:
+The API server's flags, as `kube-apiserver --help` describes them on the lab:
 
 | Flag | Sets | In this practice |
 |---|---|---|
 | `--audit-policy-file` | the policy | `/etc/kubernetes/audit/policy.yaml` |
 | `--audit-log-path` | the log file | `/var/log/kubernetes/audit/audit.log` |
-| `--audit-log-maxage` | days to keep the old files | `7` |
+| `--audit-log-maxage` | days to keep the old files (default 366) | `7` |
 | `--audit-log-maxbackup` | old files kept (default 100) | `2` |
 | `--audit-log-maxsize` | MB before the file is rotated (default 100) | `50` |
 
@@ -256,7 +256,7 @@ On the lab, with the repeated rows merged (the kubelet patches `status` several 
 | `RequestResponse` | `delete` | `pods` | `web` | `system:node:cks-worker` |
 
 - **Only the `RequestResponse` events carry the objects** (`true,true`), the others `false,false`.
-- **`pods` doesn't match the subresources:** the scheduler's `pods/binding` and the kubelet's `pods/status` fall to the last rule, `Metadata`. To include them, list them, like `pods/status`, or use `pods/*` *(docs)*.
+- **`pods` doesn't match the subresources:** the scheduler's `pods/binding` and the kubelet's `pods/status` fall to the last rule, `Metadata`. To include them, list them, like `pods/status`, or add `pods/*`, which matches every subresource of pods *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-GroupResources))*. Keep `pods` in the list for the Pods themselves.
 - **The Deployment's Pod** is created by the ReplicaSet controller, with no name in the event: the Pod is created with `generateName`, and the API server picks the name.
 - **Two deletes of `web`:** yours starts the graceful deletion, and the kubelet deletes the object once the container has stopped.
 
@@ -418,12 +418,12 @@ Stages: only `ResponseComplete` and `ResponseStarted`. Levels: only `Metadata` a
 
 - **No auditing by default.** It needs a policy and a log file: `--audit-policy-file` and `--audit-log-path` (task 1).
 - **The first rule that matches decides.** Specific rules first, the catch-all last (task 7a).
-- **`pods` doesn't match `pods/status` or `pods/binding`.** List the subresources, or use `pods/*` *(docs)* (task 4).
+- **`pods` doesn't match `pods/status` or `pods/binding`.** List the subresources, or add `pods/*` next to `pods` *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-GroupResources))* (task 4).
 - **Secrets at `Request` or `RequestResponse` put their values in the log**, in base64 (task 7b). Keep them at `Metadata`.
 - **Two mounts:** the policy, read only, and the log directory, writable. Without the policy's mount, the API server doesn't start, and the reason is only in `crictl logs` (task 7c).
 - **The API server reads the policy when it starts:** after changing it, restart with `sudo crictl stop $(sudo crictl ps --name kube-apiserver -q)` (task 7).
 - **The log is root's:** `-rw-------`, read it with `sudo`.
-- **Set the rotation:** `--audit-log-maxbackup` and `--audit-log-maxsize` default to 100 files of 100 MB.
+- **Set the rotation:** by default, 100 old files of 100 MB, kept 366 days (`--audit-log-maxbackup`, `--audit-log-maxsize`, `--audit-log-maxage`).
 - **Impersonation:** `.user` sent the request, `.impersonatedUser` is who it acted as. Search both (task 6).
 - **`kubectl delete` adds a `get` → `404`** while it waits for the object to be gone (task 6).
 - **Objects created with `generateName`** have no name in their creation event (task 4).

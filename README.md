@@ -37,7 +37,7 @@ Competencies copied from the [CKS curriculum v1.37](https://github.com/cncf/curr
 | Minimize host OS footprint (reduce attack surface) | none | Not started |
 | Using least-privilege identity and access management | none | Not started |
 | Minimize external access to the network | none | Not started |
-| Appropriately use kernel hardening tools such as AppArmor, seccomp | none | Not started |
+| Appropriately use kernel hardening tools such as AppArmor, seccomp | [AppArmor and seccomp](practice/system-hardening/apparmor-seccomp.md) | Done, 2026-12-14 |
 
 ### Minimize Microservice Vulnerabilities (20%)
 

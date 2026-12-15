@@ -75,7 +75,7 @@ Do them in order; each has a check. Solutions are at the end.
    Log to `/var/log/kubernetes/audit/audit.log`, and keep 2 old files of at most 50 MB, for 7 days. Back up the manifest first.
    Check: the API server is ready again, and `audit.log` holds one JSON event per line, `"kind":"Event"`.
 
-3. **Secrets: who, never what.** Read `api-key` with `-o yaml`, then create a Secret `db-pass` with `password=demo-DbPass3`. Find both requests in the log.
+3. **Secrets: audit tells who and what, never the content.** Read `api-key` with `-o yaml`, then create a Secret `db-pass` with `password=demo-DbPass3`. Find both requests in the log.
    Check: two events at `Metadata`, the `get` of `api-key` and the `create` of `db-pass`, by `kubernetes-admin`. Neither value is in the log, in plain text or in base64.
 
 4. **Changes in store, in full.** Create a Deployment `storefront` and a Pod `web`, both from `nginx:1.29`, then delete `web`. Which events are at `RequestResponse`? Who created the Deployment's Pod?
@@ -205,7 +205,7 @@ sudo tail -1 $LOG | jq -c '{kind, apiVersion, level, stage}'
 </details>
 
 <details>
-<summary>3. Secrets: who, never what</summary>
+<summary>3. Secrets: audit tells who and what, never the content</summary>
 
 ```sh
 k -n store get secret api-key -o yaml
@@ -224,7 +224,7 @@ sudo jq -c 'select(.objectRef.resource=="secrets" and .objectRef.namespace=="sto
 sudo grep -c -e demo-ApiKey7 -e demo-DbPass3 -e "$(printf demo-ApiKey7 | base64)" -e "$(printf demo-DbPass3 | base64)" $LOG
 ```
 
-`0`: the log says who read or wrote which Secret, never what was in it.
+`0`: the log says who read or wrote which Secret, never its content.
 </details>
 
 <details>

@@ -418,6 +418,7 @@ Stages: only `ResponseComplete` and `ResponseStarted`. Levels: only `Metadata` a
 
 - **No auditing by default.** It needs a policy and a log file: `--audit-policy-file` and `--audit-log-path` (task 1).
 - **The first rule that matches decides.** Specific rules first, the catch-all last (task 7a).
+- **`verbs` goes next to `resources`, not inside it.** `verbs`, `namespaces` and `users` are keys of the rule *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-PolicyRule))*. An entry of `resources` only has `group`, `resources` and `resourceNames` *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-GroupResources))*. See the `store` rule of task 2.
 - **`pods` doesn't match `pods/status` or `pods/binding`.** List the subresources, or add `pods/*` next to `pods` *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-GroupResources))* (task 4).
 - **Secrets at `Request` or `RequestResponse` put their values in the log**, in base64 (task 7b). Keep them at `Metadata`.
 - **Two mounts:** the policy, read only, and the log directory, writable. Without the policy's mount, the API server doesn't start, and the reason is only in `crictl logs` (task 7c).

@@ -66,7 +66,7 @@ Do them in order; each has a check. Solutions are at the end.
    Check: the API server's manifest has no `--audit` flag, and `/var/log/kubernetes` doesn't exist.
 
 2. **Turn auditing on.** Write the policy `/etc/kubernetes/audit/policy.yaml`, with these rules in this order:
-   - nothing for the reads (`get`, `list`, `watch`) of the nodes, group `system:nodes`;
+   - nothing for the reads (`get`, `list`, `watch`) made by the nodes: the kubelets, users of the group `system:nodes`;
    - Secrets and ConfigMaps at `Metadata`;
    - in `store`, the changes (`create`, `update`, `patch`, `delete`) to Pods and Deployments at `RequestResponse`;
    - everything else at `Metadata`;
@@ -118,7 +118,7 @@ kind: Policy
 omitStages:
 - RequestReceived            # one event per request, when the response is sent
 rules:                       # the first rule that matches decides
-- level: None                # the nodes' reads: kubelets read all the time
+- level: None                # reads made by the kubelets: they read all the time
   userGroups: ["system:nodes"]
   verbs: ["get", "list", "watch"]
 - level: Metadata            # Secrets and ConfigMaps: who, what, when, never the content
@@ -418,7 +418,10 @@ Stages: only `ResponseComplete` and `ResponseStarted`. Levels: only `Metadata` a
 
 - **No auditing by default.** It needs a policy and a log file: `--audit-policy-file` and `--audit-log-path` (task 1).
 - **The first rule that matches decides.** Specific rules first, the catch-all last (task 7a).
-- **`verbs` goes next to `resources`, not inside it.** `verbs`, `namespaces` and `users` are keys of the rule *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-PolicyRule))*. An entry of `resources` only has `group`, `resources` and `resourceNames` *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-GroupResources))*. See the `store` rule of task 2.
+- **`verbs` goes next to `resources`, not inside it.** `verbs`, `namespaces` and `users` are keys of the rule *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-PolicyRule))*. An entry of `resources` only has `group`, `resources` and `resourceNames` *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-GroupResources))*. See the `store` rule of task 2. On the lab on 2026-12-15, the API server accepted a `verbs` inside an entry and ignored it: the rule matched every verb.
+- **The kubelets' reads: match who reads, not what is read.** The kubelets are users of the group `system:nodes`: `userGroups: ["system:nodes"]`, with `verbs` next to it (task 2). `resources: ["nodes"]` matches the Node objects instead, read or changed by anyone. On the lab on 2026-12-15, with `level: None`, `resources: ["nodes"]` and `verbs` inside the entry:
+  - the kubelets' reads stayed in the log: 516 of the 15,780 events;
+  - a `patch` of the Node `cks-worker` by `kubernetes-admin` (`k label node --dry-run=server`) left no event, when the same on a namespace was logged at `Metadata`. Changes to Nodes left no trace.
 - **`pods` doesn't match `pods/status` or `pods/binding`.** List the subresources, or add `pods/*` next to `pods` *([docs](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/#audit-k8s-io-v1-GroupResources))* (task 4).
 - **Secrets at `Request` or `RequestResponse` put their values in the log**, in base64 (task 7b). Keep them at `Metadata`.
 - **Two mounts:** the policy, read only, and the log directory, writable. Without the policy's mount, the API server doesn't start, and the reason is only in `crictl logs` (task 7c).
